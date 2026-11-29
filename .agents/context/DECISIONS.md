@@ -80,6 +80,17 @@ Este registro documenta las decisiones estructurales y de arquitectura que condi
 - **DB remota:** en desarrollo el servidor rechaza un `DB_HOST` no local salvo `ALLOW_REMOTE_DB=true`.
 - **Migraciones nuevas:** permitidas, probadas únicamente en `wsm_qa` (127.0.0.1:33308); las históricas no se editan.
 
+### ADR-032 — Decisiones del usuario sobre AUD-019 (usuario, 2026-11-29)
+- **Envío extraviado ("como pérdida y devolución al cliente o nota de crédito"):**
+  - un gerente o administrador lo da de baja desde Envíos (`POST /api/shipments/:id/write-off`, permiso `returns.approve`);
+  - es una devolución de todo lo que queda del pedido con cada unidad como pérdida y el envío bonificado: no vuelve stock, el costo pasa a pérdida y sale la nota de crédito al cliente;
+  - la nota queda como saldo a favor o se reintegra desde Devoluciones (ADR-031);
+  - el pedido termina "devuelto"; la reposición es un pedido nuevo;
+  - un pedido en cuenta corriente sin facturar se factura antes (si no, la deuda se bajaría dos veces).
+- **Un gerente o administrador puede aprobar la devolución que cargó él mismo ("si").**
+- **Rol contable:** la misma persona puede dar de alta un proveedor, cargarle la factura y pagarla ("la misma"). Riesgo aceptado por el usuario.
+- **Devoluciones pendientes con destinos viejos:** se rechazan y se cargan de nuevo. No hay migración de datos.
+- **Asiento del reintegro (ADR-031):** confirmado por el usuario ("esta bien lo de la contadora").
 ### ADR-031 — Reintegro al cliente y envío atado al pedido (coordinador por delegación del usuario, 2026-11-29)
 - **Origen:** plan integral 3.5 y los hallazgos de AUD-019. El usuario delegó avanzar con la mayor cantidad de puntos; lo que cambia reglas de negocio queda listado como pendiente en AUD-019.
 - **Reintegro (migración 074, `client_return_refunds`):**
@@ -90,7 +101,7 @@ Este registro documenta las decisiones estructurales y de arquitectura que condi
   - asiento: Debe 1.1.03.01 Clientes, Haber Caja o Banco; movimiento `refund` en la cuenta del cliente;
   - efectivo con `cash.manage`; transferencia con `accounting.manage` y referencia obligatoria;
   - un reintento con la misma clave responde el reintegro ya registrado.
-  - **Supuesto a confirmar con quien lleva la contabilidad:** el asiento anterior y que la transferencia no pase por un turno de caja.
+  - Asiento y transferencia sin turno de caja: confirmados por el usuario el 2026-11-29 (ADR-032).
   - No cubierto todavía: cambio por otro producto (venta nueva enlazada) y la venta sin cliente que no figure cobrada.
 - **Envío atado al pedido (migración 075):**
   - todo cambio de estado del pedido actualiza su envío; estado nuevo del envío: anulado;

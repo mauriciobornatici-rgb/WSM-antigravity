@@ -1,3 +1,4 @@
+import lostShipmentUseCase from '../domains/shipping/LostShipmentUseCase.js';
 import catchAsync from '../utils/catchAsync.js';
 import getRequestIp from '../utils/requestIp.js';
 import shipmentService from '../domains/shipping/ShipmentService.js';
@@ -24,4 +25,8 @@ export const getShipment = catchAsync(async (req, res) => {
 
 export const addShipmentEvent = catchAsync(async (req, res) => {
     res.status(201).json(await shipmentService.addEvent(req.params.id, req.body, req.user?.id || null, getRequestIp(req)));
+});
+
+export const writeOffLostShipment = catchAsync(async (req, res) => {
+    res.status(201).json(await lostShipmentUseCase.execute(req.params.id, { userId: req.user?.id || null, ipAddress: getRequestIp(req) }));
 });

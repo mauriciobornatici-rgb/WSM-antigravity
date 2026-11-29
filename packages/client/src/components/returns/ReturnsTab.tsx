@@ -270,7 +270,7 @@ export function ReturnsTab() {
                                                 {row.status === "approved" ? (
                                                     <>
                                                         {formatMoney(row.refunded_amount)}
-                                                        {remaining > 0 ? <span className="block text-xs font-sans text-muted-foreground">{formatMoney(remaining)} a favor</span> : null}
+                                                        {remaining > 0 ? <span className="block text-xs font-sans text-muted-foreground">{formatMoney(remaining)} sin reintegrar</span> : null}
                                                     </>
                                                 ) : "-"}
                                             </TableCell>

@@ -312,6 +312,20 @@ async function run() {
             expected: 403
         },
         {
+            name: 'warehouse cannot write off a lost shipment',
+            method: 'POST',
+            endpoint: '/api/shipments/11111111-1111-4111-8111-111111111111/write-off',
+            token: warehouse,
+            expected: 403
+        },
+        {
+            name: 'manager writing off an unknown shipment gets 404, not 403',
+            method: 'POST',
+            endpoint: '/api/shipments/11111111-1111-4111-8111-111111111111/write-off',
+            token: manager,
+            expected: 404
+        },
+        {
             name: 'cashier cannot refund a return by bank transfer',
             method: 'POST',
             endpoint: '/api/client-returns/11111111-1111-4111-8111-111111111111/refunds',

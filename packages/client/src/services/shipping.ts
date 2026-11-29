@@ -88,9 +88,12 @@ export const shippingApi = {
     getCarriers: (all = false) => httpClient.get<Carrier[]>(`/api/carriers${all ? "?all=true" : ""}`),
     createCarrier: (data: CarrierInput) => httpClient.post<Carrier>("/api/carriers", data),
     updateCarrier: (id: string, data: CarrierInput) => httpClient.put<Carrier>(`/api/carriers/${id}`, data),
-    getShipments: (filters: { status?: string; carrier_id?: string; order_id?: string } = {}) =>
+    getShipments: (filters: { status?: string; carrier_id?: string; order_id?: string; q?: string; from?: string; to?: string } = {}) =>
         httpClient.get<Shipment[]>(`/api/shipments${query(filters)}`),
     getShipment: (id: string) => httpClient.get<Shipment>(`/api/shipments/${id}`),
+    writeOffLostShipment: (id: string) =>
+        httpClient.post<{ credit_note_number: string | null; total_amount: number }>(`/api/shipments/${id}/write-off`, {}),
+
     addShipmentEvent: (id: string, data: ShipmentEventInput) =>
         httpClient.post<{ success: boolean }>(`/api/shipments/${id}/events`, data),
 };

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ExternalLink, Plus } from "lucide-react";
 import { toast } from "sonner";
@@ -54,11 +54,23 @@ export default function ShipmentsPage() {
     const [editingCarrier, setEditingCarrier] = useState<Carrier | "new" | null>(null);
 
     const carriersQuery = useQuery({ queryKey: ["carriers", "all"], queryFn: () => shippingApi.getCarriers(true) });
+    const [searchText, setSearchText] = useState("");
+    const [search, setSearch] = useState("");
+    const [fromDate, setFromDate] = useState("");
+    const [toDate, setToDate] = useState("");
+    // The list is asked again a moment after the last key, not on every one.
+    useEffect(() => {
+        const timer = window.setTimeout(() => setSearch(searchText.trim()), 350);
+        return () => window.clearTimeout(timer);
+    }, [searchText]);
     const shipmentsQuery = useQuery({
-        queryKey: ["shipments", filter, carrierFilter],
+        queryKey: ["shipments", filter, carrierFilter, search, fromDate, toDate],
         queryFn: () => shippingApi.getShipments({
             ...(filter !== "all" ? { status: filter } : {}),
             ...(carrierFilter !== "all" ? { carrier_id: carrierFilter } : {}),
+            ...(search ? { q: search } : {}),
+            ...(fromDate ? { from: fromDate } : {}),
+            ...(toDate ? { to: toDate } : {}),
         }),
     });
     const carriers = carriersQuery.data ?? [];
@@ -80,7 +92,27 @@ export default function ShipmentsPage() {
                 </TabsList>
 
                 <TabsContent value="shipments" className="space-y-4">
-                    <div className="grid gap-3 sm:grid-cols-2 lg:max-w-xl">
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                        <div className="space-y-1 sm:col-span-2 lg:col-span-1">
+                            <Label htmlFor="shipments-search">Buscar</Label>
+                            <Input
+                                id="shipments-search"
+                                type="search"
+                                className="h-11 lg:h-9"
+                                placeholder="Cliente, código o transportista"
+                                value={searchText}
+                                maxLength={100}
+                                onChange={(event) => setSearchText(event.target.value)}
+                            />
+                        </div>
+                        <div className="space-y-1">
+                            <Label htmlFor="shipments-from">Salió desde</Label>
+                            <ArgentinaDateInput id="shipments-from" value={fromDate} onChange={setFromDate} ariaLabel="Salió desde" />
+                        </div>
+                        <div className="space-y-1">
+                            <Label htmlFor="shipments-to">Salió hasta</Label>
+                            <ArgentinaDateInput id="shipments-to" value={toDate} onChange={setToDate} ariaLabel="Salió hasta" />
+                        </div>
                         <div className="space-y-1">
                             <Label htmlFor="shipments-filter">Mostrar</Label>
                             <Select value={filter} onValueChange={(value) => setFilter(value as ShipmentFilter | "all")}>
@@ -245,6 +277,29 @@ function ShipmentDialog({ shipmentId, canDispatch, onClose, onChanged }: {
     });
     const shipment = detailQuery.data;
 
+    const { user } = useAuth();
+    const canWriteOff = hasPermission(user?.role, PERMISSIONS.RETURNS_APPROVE);
+    const [confirmWriteOff, setConfirmWriteOff] = useState(false);
+    const writeOffMutation = useMutation({
+        mutationFn: () => shippingApi.writeOffLostShipment(shipmentId),
+        onSuccess: async () => {
+            await queryClient.invalidateQueries({ queryKey: ["shipment", shipmentId] });
+            onChanged();
+        },
+    });
+
+    async function writeOff() {
+        try {
+            const result = await writeOffMutation.mutateAsync();
+            toast.success(result.credit_note_number
+                ? `Envío dado de baja. Nota de crédito ${result.credit_note_number} a favor del cliente.`
+                : "Envío dado de baja.");
+            setConfirmWriteOff(false);
+        } catch (error) {
+            showErrorToast("No se pudo dar de baja el envío", error);
+        }
+    }
+
     const closesShipment = CLOSING_EVENT_STATUSES.includes(status);
     const needsDetail = closesShipment || status === "delivery_failed";
     const [eventError, setEventError] = useState("");
@@ -330,6 +385,33 @@ function ShipmentDialog({ shipmentId, canDispatch, onClose, onChanged }: {
                                 ))}
                             </ol>
                         </section>
+
+                        {shipment.status === "lost" ? (
+                            <section className="space-y-2 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm" aria-labelledby="shipment-lost">
+                                <h3 id="shipment-lost" className="font-semibold">Envío extraviado</h3>
+                                {shipment.order_status === "returned" ? (
+                                    <p>Ya se dio de baja: la mercadería quedó como pérdida y el cliente tiene su nota de crédito. Si hay que devolverle el dinero, hacelo desde Devoluciones con "Reintegrar".</p>
+                                ) : canWriteOff ? (
+                                    <>
+                                        <p>Al darlo de baja, la mercadería queda como pérdida y al cliente se le acredita todo el pedido, envío incluido. Después podés reintegrarle el dinero desde Devoluciones. No se puede deshacer.</p>
+                                        <div className="flex flex-wrap justify-end gap-2">
+                                            {confirmWriteOff ? <Button type="button" variant="outline" className="h-11 lg:h-9" onClick={() => setConfirmWriteOff(false)}>Volver</Button> : null}
+                                            <Button
+                                                type="button"
+                                                variant="destructive"
+                                                className="h-11 lg:h-9"
+                                                disabled={writeOffMutation.isPending}
+                                                onClick={() => (confirmWriteOff ? void writeOff() : setConfirmWriteOff(true))}
+                                            >
+                                                {writeOffMutation.isPending ? "Dando de baja…" : confirmWriteOff ? "Sí, dar de baja y acreditar" : "Dar de baja y acreditar al cliente"}
+                                            </Button>
+                                        </div>
+                                    </>
+                                ) : (
+                                    <p>Lo da de baja un gerente o administrador: la mercadería queda como pérdida y al cliente se le acredita el pedido.</p>
+                                )}
+                            </section>
+                        ) : null}
 
                         {canDispatch && isShipmentOpen(shipment.status) ? (
                             <form

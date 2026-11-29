@@ -131,6 +131,41 @@ test('a lost shipment: no delivery, no second dispatch, and annulling does not b
     assert.equal(order.status, 'dispatched');
 });
 
+test('ADR-032: a lost shipment is written off as a loss and the customer is credited the whole order once', async () => {
+    const { default: lostShipment } = await import('../domains/shipping/LostShipmentUseCase.js');
+    const carrierId = await seedCarrier();
+    const { orderId, productId } = await packedDeliveryOrder(2);
+    await salesService.dispatchOrder(orderId, { shipping_method: 'delivery', carrier_id: carrierId }, null);
+    const [shipment] = await shipmentsOf(orderId);
+
+    await assert.rejects(
+        () => lostShipment.execute(shipment.id),
+        (err) => err.statusCode === 409 && err.responseBody.error === 'shipment_not_lost'
+    );
+    await shipmentService.addEvent(shipment.id, { status: 'lost', description: 'El transportista no lo encuentra' });
+
+    const result = await lostShipment.execute(shipment.id);
+    // 2 units at 100 net + 21 %.
+    assert.equal(result.total_amount, 242);
+    assert.ok(result.credit_note_number);
+    // The goods do not come back: stock stays as it left.
+    assert.deepEqual(await stockOf(productId), { quantity: 8, reserved: 0 });
+    const [[order]] = await pool.query('SELECT status FROM orders WHERE id = ?', [orderId]);
+    assert.equal(order.status, 'returned');
+    const [[ret]] = await pool.query('SELECT status, channel, total_amount FROM client_returns WHERE id = ?', [result.return_id]);
+    assert.deepEqual({ ...ret, total_amount: Number(ret.total_amount) }, { status: 'approved', channel: 'lost_shipment', total_amount: 242 });
+    const [damage] = await pool.query("SELECT quantity, to_location FROM inventory_movements WHERE reference_id = ? AND type = 'damage'", [result.return_id]);
+    assert.equal(damage.reduce((sum, row) => sum + Number(row.quantity), 0), 2);
+    assert.ok(damage.every((row) => !row.to_location));
+
+    await assert.rejects(
+        () => lostShipment.execute(shipment.id),
+        (err) => err.statusCode === 409 && err.responseBody.error === 'shipment_loss_resolved'
+    );
+    const [notes] = await pool.query("SELECT id FROM credit_notes WHERE reference_type = 'return' AND reference_id = ?", [result.return_id]);
+    assert.equal(notes.length, 1);
+});
+
 test('a shipment that came back to the shop can go out again', async () => {
     const carrierId = await seedCarrier();
     const { orderId } = await packedDeliveryOrder();

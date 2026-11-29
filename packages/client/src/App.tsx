@@ -47,7 +47,9 @@ const queryClient = new QueryClient({
     },
   }),
   mutationCache: new MutationCache({
-    onError: (error) => {
+    onError: (error, _variables, _context, mutation) => {
+      // A form that shows the error next to its field does not need it again as a toast.
+      if (mutation.meta?.silentError) return
       showErrorToast("Error de operación", error)
     },
   }),

@@ -68,6 +68,11 @@ export const shipmentFiltersSchema = z.object({
   carrier_id: optionalUuidSchema,
   order_id: optionalUuidSchema,
   direction: z.enum(['outbound', 'inbound']).optional(),
+  // Customer, recipient, tracking code or carrier.
+  q: z.string().trim().max(100).optional(),
+  // Dispatched between these days (YYYY-MM-DD).
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   page: z.coerce.number().int().min(1).optional(),
   limit: z.coerce.number().int().min(1).max(500).optional(),
 });
