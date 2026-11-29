@@ -259,7 +259,7 @@ Mientras tanto, no conviene sumar funciones contables nuevas en compras. La exce
 
 ## 9. Avance
 
-Actualizado el 2026-11-29. PR #13 y PR #16 mergeados en `main` (`1fdf711`) con autorización del usuario; los PR #14 y #15 quedaron incluidos en el #16. Las correcciones de AUD-019 y el reintegro entraron con el PR #17 (`c481d25`). La baja del envío extraviado y el tablero entraron con el PR #18 (`d233cbc`). El control diario va en `feat/control-diario`. Estados revisados después de la auditoría externa.
+Actualizado el 2026-11-29. PR #13 y PR #16 mergeados en `main` (`1fdf711`) con autorización del usuario; los PR #14 y #15 quedaron incluidos en el #16. Las correcciones de AUD-019 y el reintegro entraron con el PR #17 (`c481d25`). La baja del envío extraviado y el tablero entraron con el PR #18 (`d233cbc`). El control diario entró con el PR #19 (`386d4ee`). El asiento del arqueo, el registro de respaldos y las correcciones de AUD-020 van en `feat/cierre-de-caja-y-respaldos` (PR #20). Estados revisados después de la auditoría externa.
 
 | Tarea | Estado | Nota |
 |---|---|---|
@@ -270,7 +270,7 @@ Actualizado el 2026-11-29. PR #13 y PR #16 mergeados en `main` (`1fdf711`) con a
 | 0.5 | En parte | La imagen ya no lleva pruebas ni archivos `.env`. En producción el servidor no migra al arrancar y se niega a iniciar con migraciones pendientes. Falta construir la imagen en el CI. |
 | 0.6 | Hecho | `npm run qa:simulation` y paso en el CI, después de las pruebas de integración. El CI ahora corre en todos los PR, también los apilados. |
 | 0.7 | Hecho | Pedido inexistente responde 404 en español. |
-| 1.5 | En parte | Control diario con 17 controles, historial (migración 076), corrida diaria y pantalla (ADR-033). Faltan: el control del respaldo (necesita el servidor), el aviso por correo o mensaje cuando algo da rojo, y la identidad exacta de la cuenta Clientes. |
+| 1.5 | Hecho | Control diario con 17 controles, historial (migración 076), corrida diaria, pantalla y contador en el menú (ADR-033). El respaldo deja registro (migración 077). Falta el aviso fuera de la app (correo o mensaje) y la identidad exacta de la cuenta Clientes. |
 | 2.1 | Hecho | Migración 072: `carriers`, `shipments` y `shipment_events`. Migración 075: cada pedido despachado tiene su envío y los envíos de pedidos terminados o anulados quedan cerrados. Falta correrlas sobre el ensayo de restauración. |
 | 2.2 | En parte | Estados del envío y cierre (entregado, devuelto al remitente, extraviado, anulado). El envío sigue al pedido por todos los caminos. El envío extraviado se da de baja como pérdida con nota de crédito al cliente (ADR-032). |
 | 2.3 | En parte | Despachar un envío exige transportista y dirección, también si se intenta por cambio de estado; guarda localidad, provincia, código postal, bultos y quién despachó. Falta "quién preparó". |
@@ -286,7 +286,7 @@ Actualizado el 2026-11-29. PR #13 y PR #16 mergeados en `main` (`1fdf711`) con a
 | 4.1 | Hecho | Rol "Administración contable". |
 | 4.6 | Hecho | Libro IVA Ventas, libro diario y balance se exportan con la utilidad común. |
 
-Migraciones 071, 072 y 073: aplicadas en QA y en las bases locales (`wsm_sports_erp`, `wsm_simulacion`) con autorización del usuario. Migraciones 074 y 075: aplicadas en QA y en las bases locales con autorización del usuario. Migración 076: solo en QA.
+Migraciones 071, 072 y 073: aplicadas en QA y en las bases locales (`wsm_sports_erp`, `wsm_simulacion`) con autorización del usuario. Migraciones 074 y 075: aplicadas en QA y en las bases locales con autorización del usuario. Migración 076: en QA y en las bases locales. Migración 077: en QA y en `wsm_sports_erp` (se aplicó al levantar el servidor local).
 
 Evidencia de `feat/envios-y-devoluciones`: validate 0 (1078 + 122); cobertura 96,37 / 90,28 / 94,41; `qa:integration` 162/162; smoke de permisos OK; E2E 6/6; simulación 175/175 corrida después de las pruebas de integración.
 

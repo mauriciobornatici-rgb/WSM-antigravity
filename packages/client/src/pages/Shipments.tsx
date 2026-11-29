@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ExternalLink, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { hasPermission, PERMISSIONS } from "@wsm/common";
@@ -72,7 +72,10 @@ export default function ShipmentsPage() {
             ...(fromDate ? { from: fromDate } : {}),
             ...(toDate ? { to: toDate } : {}),
         }),
+        // The rows stay while the next search loads: the table does not blink on every key.
+        placeholderData: keepPreviousData,
     });
+    const filtering = Boolean(search || fromDate || toDate);
     const carriers = carriersQuery.data ?? [];
     const shipments = shipmentsQuery.data ?? [];
 
@@ -158,7 +161,7 @@ export default function ShipmentsPage() {
                                 {shipmentsQuery.isLoading ? (
                                     <TableRow><TableCell colSpan={7} className="py-8 text-center text-muted-foreground">Cargando envíos…</TableCell></TableRow>
                                 ) : shipmentsQuery.isError ? null : shipments.length === 0 ? (
-                                    <TableRow><TableCell colSpan={7} className="py-8 text-center text-muted-foreground">No hay envíos para este filtro. Los envíos se crean al despachar un pedido en Pedidos.</TableCell></TableRow>
+                                    <TableRow><TableCell colSpan={7} className="py-8 text-center text-muted-foreground">{filtering ? "Ningún envío coincide con lo que buscaste. Probá con \"Mostrar: Todos\" o sacá las fechas." : "No hay envíos para este filtro. Los envíos se crean al despachar un pedido en Pedidos."}</TableCell></TableRow>
                                 ) : shipments.map((shipment) => (
                                     <TableRow key={shipment.id} className={shipment.overdue ? "bg-amber-500/5" : undefined}>
                                         <TableCell>

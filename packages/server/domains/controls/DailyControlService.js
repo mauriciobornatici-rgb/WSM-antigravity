@@ -7,6 +7,7 @@ const CHECK_TIMEOUT_MS = 30_000;
 // The query itself is cut a little before the wait gives up.
 const QUERY_TIMEOUT_MS = 25_000;
 const HISTORY_LIMIT = 60;
+const MANUAL_RUN_MIN_MINUTES = 3;
 
 const withTimeout = (promise, ms) => new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('El control tardó demasiado y se cortó.')), ms);
@@ -41,32 +42,41 @@ export class DailyControlService {
         return this.running;
     }
 
-    async _onSnapshot(check, context) {
+    /**
+     * A run asked by a person. Every control reads whole tables: asked again within a few
+     * minutes, it answers the run just made instead of loading the database again.
+     */
+    async runManual({ userId = null, minMinutes = MANUAL_RUN_MIN_MINUTES } = {}) {
+        const latest = await this.latest();
+        if (latest && this.now().getTime() - new Date(latest.started_at).getTime() < minMinutes * 60 * 1000) {
+            return { ...latest, reused: true };
+        }
+        return this.run({ trigger: 'manual', userId });
+    }
+
+    async _onSnapshot(check) {
         const connection = await this.db.getConnection();
         try {
             await connection.query('SET SESSION max_execution_time = ?', [QUERY_TIMEOUT_MS]);
             await connection.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
             await connection.query('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
-            return await check.run(connection, context);
+            return await check.run(connection);
         } finally {
             // The pool keeps session variables: leave the connection as it was.
             await connection.query('ROLLBACK').catch(() => {});
-            await connection.query('SET SESSION max_execution_time = 0').catch(() => {});
+            await connection.query('SET SESSION max_execution_time = DEFAULT').catch(() => {});
             connection.release();
         }
     }
 
     async _run({ trigger = 'schedule', userId = null } = {}) {
         const startedAt = this.now();
-        // What happened since the run before (cash counts): a day back when there is none.
-        const [previous] = await this.db.query('SELECT MAX(started_at) AS last FROM control_runs');
-        const since = previous[0]?.last ? new Date(previous[0].last) : new Date(startedAt.getTime() - 24 * 60 * 60 * 1000);
         const results = [];
         for (const check of this.checks) {
             const began = Date.now();
             let result;
             try {
-                const found = await withTimeout(this._onSnapshot(check, { since }), this.timeoutMs);
+                const found = await withTimeout(this._onSnapshot(check), this.timeoutMs);
                 const status = found.skip ? 'skipped' : found.info ? 'info' : found.ok ? 'ok' : 'failed';
                 result = {
                     status,

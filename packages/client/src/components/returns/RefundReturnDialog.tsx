@@ -17,6 +17,14 @@ import type { ClientReturnRow } from "@/types/returns"
 
 type Method = "cash" | "transfer"
 
+/** "1.500,50", "1500,5" o "1500.50": el importe como lo escribe la gente. */
+function parseAmount(text: string): number {
+    const clean = text.trim().replace(/\s|\$/g, "")
+    if (!/^\d[\d.,]*$/.test(clean)) return Number.NaN
+    const normalized = clean.includes(",") ? clean.replace(/\./g, "").replace(",", ".") : clean.replace(/\.(?=\d{3}(\.|$))/g, "")
+    return Math.round(Number(normalized) * 100) / 100
+}
+
 /**
  * Plan integral 3.5: devolverle el dinero al cliente por una devolución aprobada, en efectivo
  * de una caja abierta o por transferencia. Lo que no se reintegra queda como saldo a favor.
@@ -50,7 +58,7 @@ export function RefundReturnDialog({ row, onClose }: { row: ClientReturnRow | nu
         if (!row) return
         idempotencyKey.current = createClientUuid()
         setMethod(canCash ? "cash" : "transfer")
-        setAmount(remaining.toFixed(2))
+        setAmount(remaining.toFixed(2).replace(".", ","))
         setReference("")
         setRegisterId("")
         setError("")
@@ -77,8 +85,12 @@ export function RefundReturnDialog({ row, onClose }: { row: ClientReturnRow | nu
     async function handleSubmit(event: React.FormEvent) {
         event.preventDefault()
         if (!row) return
-        const value = Math.round(Number(amount.replace(",", ".")) * 100) / 100
-        if (!Number.isFinite(value) || value <= 0) {
+        const value = parseAmount(amount)
+        if (!Number.isFinite(value)) {
+            setError("Escribí el importe con números, por ejemplo 1500,50.")
+            return
+        }
+        if (value <= 0) {
             setError("Indicá un importe mayor que cero.")
             return
         }
@@ -114,6 +126,8 @@ export function RefundReturnDialog({ row, onClose }: { row: ClientReturnRow | nu
     }
 
     const noMethod = !canCash && !canTransfer
+    const parsed = parseAmount(amount)
+    const typedAmount = Number.isFinite(parsed) ? parsed : 0
 
     return (
         <Dialog open={Boolean(row)} onOpenChange={(open) => { if (!open) onClose() }}>
@@ -126,7 +140,7 @@ export function RefundReturnDialog({ row, onClose }: { row: ClientReturnRow | nu
                 </DialogHeader>
                 {noMethod ? (
                     <p className="text-sm text-muted-foreground">
-                        El efectivo lo reintegra quien maneja la caja y la transferencia, quien lleva la contabilidad.
+                        Este reintegro lo hace quien maneja la caja (efectivo) o quien lleva la contabilidad (transferencia). Pedíselo a esa persona.
                     </p>
                 ) : (
                     <form className="space-y-4" onSubmit={(event) => void handleSubmit(event)} noValidate>
@@ -176,11 +190,14 @@ export function RefundReturnDialog({ row, onClose }: { row: ClientReturnRow | nu
                                 onChange={(event) => setAmount(event.target.value)}
                             />
                         </div>
+                        {typedAmount > 0 && typedAmount < remaining ? (
+                            <p aria-live="polite" className="text-sm text-muted-foreground">Quedarán {formatMoney(Math.round((remaining - typedAmount) * 100) / 100)} a favor del cliente.</p>
+                        ) : null}
                         {error ? <p id="refund-error" role="alert" className="text-sm text-destructive">{error}</p> : null}
                         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-                            <Button type="button" variant="outline" className="h-11 lg:h-9" onClick={onClose}>Volver</Button>
+                            <Button type="button" variant="outline" className="h-11 lg:h-9" onClick={onClose}>Cancelar</Button>
                             <Button type="submit" className="h-11 lg:h-9" disabled={refundMutation.isPending}>
-                                {refundMutation.isPending ? "Registrando…" : "Reintegrar"}
+                                {refundMutation.isPending ? "Registrando…" : typedAmount > 0 ? `Reintegrar ${formatMoney(typedAmount)}` : "Reintegrar"}
                             </Button>
                         </div>
                     </form>

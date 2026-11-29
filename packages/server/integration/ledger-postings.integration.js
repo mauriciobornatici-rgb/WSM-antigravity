@@ -209,3 +209,44 @@ test('U1: a replacement without stock is refused and changes nothing', async () 
     assert.equal(claim.status, 'in_progress');
     assert.equal((await stockOf(productId)).quantity, 1);
 });
+
+test('ADR-034: closing a shift posts what the count missed or found over, and nothing when it matches', async () => {
+    const { default: cashRegisterService } = await import('../services/cashRegister.service.js');
+    const { ACCOUNTS } = await import('../utils/paymentAccounts.js');
+    const openShift = async () => {
+        const registerId = crypto.randomUUID();
+        const shiftId = crypto.randomUUID();
+        await pool.query("INSERT INTO cash_registers (id, name, status, current_shift_id) VALUES (?, 'Caja cierre QA', 'open', ?)", [registerId, shiftId]);
+        await pool.query("INSERT INTO cash_shifts (id, cash_register_id, opening_balance, expected_balance, status) VALUES (?, ?, 100, 100, 'open')", [shiftId, registerId]);
+        return shiftId;
+    };
+
+    const short = await openShift();
+    const shortResult = await cashRegisterService.closeShift(short, { actualBalance: 70.5, closedBy: null });
+    assert.equal(shortResult.difference, -29.5);
+    assert.deepEqual(await postedLines('cash_shift_close', short), { [ACCOUNTS.GENERAL_EXPENSES]: 29.5, [ACCOUNTS.CASH]: -29.5 });
+
+    const over = await openShift();
+    await cashRegisterService.closeShift(over, { actualBalance: 112, closedBy: null });
+    assert.deepEqual(await postedLines('cash_shift_close', over), { [ACCOUNTS.CASH]: 12, [ACCOUNTS.OTHER_INCOME]: -12 });
+
+    const exact = await openShift();
+    await cashRegisterService.closeShift(exact, { actualBalance: 100, closedBy: null });
+    assert.deepEqual(await postedLines('cash_shift_close', exact), {});
+    // Someone who did not open the shift closes it only with the right to (a manager, the books).
+    const someoneElse = await openShift();
+    const opener = crypto.randomUUID();
+    await pool.query('UPDATE cash_shifts SET opened_by = ? WHERE id = ?', [opener, someoneElse]);
+    await assert.rejects(
+        () => cashRegisterService.closeShift(someoneElse, { actualBalance: 0, closedBy: crypto.randomUUID(), canCloseOthers: false }),
+        (err) => err.statusCode === 403 && err.responseBody.error === 'not_your_shift'
+    );
+    assert.deepEqual(await postedLines('cash_shift_close', someoneElse), {});
+    await cashRegisterService.closeShift(someoneElse, { actualBalance: 100, closedBy: opener, canCloseOthers: false });
+    // A shift closes once: the difference is never posted twice.
+    await assert.rejects(
+        () => cashRegisterService.closeShift(short, { actualBalance: 100, closedBy: null }),
+        (err) => err.statusCode === 409 && err.responseBody.error === 'already_closed'
+    );
+    assert.deepEqual(await postedLines('cash_shift_close', short), { [ACCOUNTS.GENERAL_EXPENSES]: 29.5, [ACCOUNTS.CASH]: -29.5 });
+});

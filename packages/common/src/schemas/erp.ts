@@ -667,7 +667,8 @@ export const cashShiftOpenSchema = z.object({
 });
 
 export const cashShiftCloseSchema = z.object({
-  actual_balance: z.coerce.number().min(0),
+  // Bounded: the difference with what was expected is posted to the ledger when the shift closes.
+  actual_balance: z.coerce.number().min(0).max(999999999.99),
   notes: z.string().nullable().optional(),
   closed_by: optionalUuidSchema,
 });
@@ -676,7 +677,9 @@ export const shiftPaymentSchema = z.object({
   order_id: optionalUuidSchema,
   payment_method: shiftPaymentMethodSchema.optional(),
   amount: z.coerce.number().positive(),
-  type: z.enum(['sale', 'income', 'refund', 'expense']).optional(),
+  // No 'refund': money goes back to a customer only through a return (client-returns/:id/refunds),
+  // which caps it at what the return and the customer's account allow.
+  type: z.enum(['sale', 'income', 'expense']).optional(),
 });
 
 // 13. Warranties

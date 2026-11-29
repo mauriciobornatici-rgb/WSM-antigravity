@@ -4,14 +4,18 @@ import { LostShipmentUseCase } from '../domains/shipping/LostShipmentUseCase.js'
 
 // A fake database answering by the table each query reads.
 function build({ shipment = { id: 's1', order_id: 'o1', status: 'lost' }, order = { id: 'o1', status: 'dispatched', invoice_id: 'i1', payment_method: 'cash' },
-    creditSplits = [], lines = [{ product_id: 'p1', quantity: 2 }], returned = [], approveError = null, updateError = null } = {}) {
+    lines = [{ product_id: 'p1', quantity: 2 }], returned = [], approveError = null, updateError = null,
+    waiting = [], lockFree = true, closed = 1 } = {}) {
     const calls = { created: [], approved: [], closed: [], writes: [], audit: [], committed: 0, rolledBack: 0, released: 0 };
     const connection = {
         beginTransaction: async () => {},
         query: async (sql, params) => {
+            // The operation holds a lock by name while it runs.
+            if (sql.includes('GET_LOCK')) { calls.locked = params[0]; return [[{ acquired: lockFree ? 1 : 0 }]]; }
+            if (sql.includes('RELEASE_LOCK')) { calls.unlocked = true; return [[]]; }
             if (updateError && sql.includes('UPDATE orders')) throw updateError;
             calls.writes.push({ sql, params });
-            return [[]];
+            return [{ affectedRows: sql.includes('UPDATE orders') ? closed : 1 }];
         },
         commit: async () => { calls.committed += 1; },
         rollback: async () => { calls.rolledBack += 1; },
@@ -20,10 +24,10 @@ function build({ shipment = { id: 's1', order_id: 'o1', status: 'lost' }, order 
     const db = {
         query: async (sql) => {
             if (sql.includes('FROM shipments')) return [shipment ? [shipment] : []];
+            if (sql.includes("status = 'pending'")) return [waiting];
             if (sql.includes('FROM orders')) return [order ? [order] : []];
-            if (sql.includes('FROM order_payments')) return [creditSplits];
             if (sql.includes('FROM client_return_items')) return [returned];
-            if (sql.includes('FROM order_items')) return [lines];
+            if (sql.includes('JOIN invoice_items')) return [lines];
             throw new Error(`unexpected query: ${sql}`);
         },
         getConnection: async () => connection,
@@ -56,6 +60,8 @@ test('a lost shipment becomes a return of everything left, as a loss, with the s
     assert.equal(calls.audit[0].action, 'RESOLVE_LOST_SHIPMENT');
     assert.equal(calls.committed, 1);
     assert.equal(calls.released, 1);
+    assert.equal(calls.locked, 'lost_shipment:s1');
+    assert.equal(calls.unlocked, true);
     assert.deepEqual(result, { shipment_id: 's1', order_id: 'o1', return_id: 'r1', credit_note_id: 'cn1', credit_note_number: 'NC-1', total_amount: 242 });
 });
 
@@ -67,13 +73,29 @@ test('only a lost shipment of a dispatched order is written off, and only once',
     await rejects(build({ order: { id: 'o1', status: 'cancelled' } }).useCase.execute('s1'), 409, 'order_not_dispatched');
 });
 
-test('a sale on account that was never invoiced has to be invoiced first', async () => {
-    await rejects(build({ order: { id: 'o1', status: 'dispatched', invoice_id: null, payment_method: 'credit_account' } }).useCase.execute('s1'), 409, 'invoice_required');
-    await rejects(build({ order: { id: 'o1', status: 'dispatched', invoice_id: null, payment_method: 'cash' }, creditSplits: [{}] }).useCase.execute('s1'), 409, 'invoice_required');
-    // Paid in cash without an invoice: nothing is owed through the order.
-    const { useCase, calls } = build({ order: { id: 'o1', status: 'dispatched', invoice_id: null, payment_method: 'cash' } });
-    await useCase.execute('s1');
-    assert.equal(calls.approved.length, 1);
+test('an order that was never invoiced has to be invoiced first, however it was paid', async () => {
+    for (const payment_method of ['credit_account', 'cash', 'transfer']) {
+        const { useCase, calls } = build({ order: { id: 'o1', status: 'dispatched', invoice_id: null, payment_method } });
+        await rejects(useCase.execute('s1'), 409, 'invoice_required');
+        assert.equal(calls.created.length, 0);
+    }
+});
+
+test('two write-offs at once: the second is told to wait; an order that changed meanwhile is not logged as written off', async () => {
+    const busy = build({ lockFree: false });
+    await rejects(busy.useCase.execute('s1'), 409, 'busy');
+    assert.equal(busy.calls.created.length, 0);
+    const changed = build({ closed: 0 });
+    await rejects(changed.useCase.execute('s1'), 409, 'order_changed');
+    assert.equal(changed.calls.audit.length, 0);
+    assert.equal(changed.calls.rolledBack, 1);
+});
+
+test('a return waiting for its decision blocks the write-off', async () => {
+    const pending = build({ waiting: [{ id: 'r9' }] });
+    await rejects(pending.useCase.execute('s1'), 409, 'return_pending');
+    assert.equal(pending.calls.created.length, 0);
+    assert.equal(pending.calls.rolledBack, 1);
 });
 
 test('a return that cannot be approved is annulled and the error surfaces', async () => {
@@ -84,6 +106,7 @@ test('a return that cannot be approved is annulled and the error surfaces', asyn
 });
 
 test('an attempt that stopped after the return only closes the order; a failed closing rolls back', async () => {
+    // Also the order the customer had already returned whole: nothing to credit, only to close.
     const done = build({ returned: [{ product_id: 'p1', quantity: 2 }] });
     const result = await done.useCase.execute('s1');
     assert.equal(done.calls.created.length, 0);

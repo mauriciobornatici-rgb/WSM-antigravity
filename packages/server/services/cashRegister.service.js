@@ -129,7 +129,7 @@ class CashRegisterService {
     }
 
     // The actor (`closedBy`) is always the authenticated user, never the request body.
-    async closeShift(shiftId, { actualBalance, notes, closedBy, ipAddress }) {
+    async closeShift(shiftId, { actualBalance, notes, closedBy, ipAddress, canCloseOthers = true }) {
         const connection = await pool.getConnection();
 
         try {
@@ -144,11 +144,18 @@ class CashRegisterService {
             if (shift.status !== 'open') {
                 throw businessError(409, { error: 'already_closed', message: 'El turno ya esta cerrado' });
             }
+            if (!canCloseOthers && shift.opened_by && shift.opened_by !== closedBy) {
+                // The count is posted to the ledger: it is not for someone who did not hold the drawer.
+                throw businessError(403, {
+                    error: 'not_your_shift',
+                    message: 'Este turno lo abrió otra persona: lo cierra quien lo abrió, un gerente o quien lleva la contabilidad.',
+                });
+            }
 
             const summary = await calculateShiftExpectedBalance(connection, shiftId);
             const expectedBalance = summary.expected_balance;
             const actualBalanceNumber = Number(actualBalance || 0);
-            const difference = actualBalanceNumber - expectedBalance;
+            const difference = Math.round((actualBalanceNumber - expectedBalance) * 100) / 100;
 
             await connection.query(`
             UPDATE cash_shifts
@@ -167,6 +174,22 @@ class CashRegisterService {
                 [shift.cash_register_id]
             );
 
+            // ADR-034 (usuario, 2026-11-29): what the count missed or found over is posted when
+            // the shift closes, so the ledger's cash is the cash that was counted.
+            const amount = Math.abs(difference);
+            const shortage = difference < 0;
+            const label = `${shortage ? 'Faltante' : 'Sobrante'} de caja al cerrar el turno`;
+            const journalEntry = await accountingService.createJournalEntryIfAny(connection, {
+                date: new Date(),
+                description: label,
+                reference_type: 'cash_shift_close',
+                reference_id: shiftId,
+                lines: [
+                    { account_code: shortage ? ACCOUNTS.GENERAL_EXPENSES : ACCOUNTS.CASH, debit: amount, credit: 0, notes: label },
+                    { account_code: shortage ? ACCOUNTS.CASH : ACCOUNTS.OTHER_INCOME, debit: 0, credit: amount, notes: label },
+                ],
+            });
+
             await auditService.log({
                 user_id: closedBy,
                 action: 'CLOSE_SHIFT',
@@ -182,6 +205,7 @@ class CashRegisterService {
                     expected_balance: expectedBalance,
                     actual_balance: actualBalanceNumber,
                     difference,
+                    difference_posted: Boolean(journalEntry),
                     closed_by: closedBy,
                     notes: notes || null
                 },

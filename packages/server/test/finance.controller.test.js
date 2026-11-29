@@ -288,6 +288,9 @@ test('closeShift calculates the expected balance, records the difference, audits
     installAudit(t, async (data, executor) => {
         auditCall = { data, executor };
     });
+    // ADR-034: the shortage is posted in the same transaction (Gastos generales / Caja).
+    const { default: accountingService } = await import('../services/accounting.service.js');
+    const posted = t.mock.method(accountingService, 'createJournalEntryIfAny', async () => ({ id: 'entry-1' }));
 
     const response = await runHandler(closeShift, {
         params: { id: 'shift-1' },
@@ -305,6 +308,11 @@ test('closeShift calculates the expected balance, records the difference, audits
     assert.equal(auditCall.executor, tracked.connection);
     assert.equal(auditCall.data.action, 'CLOSE_SHIFT');
     assert.equal(auditCall.data.new_values.difference, -5);
+    assert.equal(auditCall.data.new_values.difference_posted, true);
+    const [postedOn, entry] = posted.mock.calls[0].arguments;
+    assert.equal(postedOn, tracked.connection);
+    assert.deepEqual([entry.reference_type, entry.reference_id], ['cash_shift_close', 'shift-1']);
+    assert.deepEqual(entry.lines.map((line) => [line.account_code, line.debit, line.credit]), [['5.1.02.01', 5, 0], ['1.1.01.01', 0, 5]]);
     assert.deepEqual(tracked.counts(), { begin: 1, commit: 1, rollback: 0, release: 1 });
 });
 
