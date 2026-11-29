@@ -26,6 +26,8 @@ import integrationRouter from './routes/integrationRoutes.js';
 import traceabilityRouter from './routes/traceabilityRoutes.js';
 import importRouter from './routes/importRoutes.js';
 import shippingRouter from './routes/shippingRoutes.js';
+import controlsRouter from './routes/controlsRoutes.js';
+import dailyControl from './domains/controls/DailyControlService.js';
 import globalErrorHandler from './middleware/errorMiddleware.js';
 import { authenticateToken, authorizePermission } from './middleware/authMiddleware.js';
 import { PERMISSIONS } from '@wsm/common';
@@ -46,6 +48,7 @@ const env = getEnvConfig();
 const port = env.port;
 let httpServer = null;
 let syncInterval = null;
+let dailyControlInterval = null;
 let webhookInterval = null;
 let stockReconcileInterval = null;
 let stockFullReconcileInterval = null;
@@ -233,6 +236,7 @@ app.use('/api', authenticateToken, dashboardRouter);
 app.use('/api', authenticateToken, traceabilityRouter);
 app.use('/api', authenticateToken, importRouter);
 app.use('/api', authenticateToken, shippingRouter);
+app.use('/api', authenticateToken, controlsRouter);
 app.use('/api/accounting', authenticateToken, accountingRouter);
 
 // Serve static client bundle if built (staging/production container)
@@ -313,6 +317,15 @@ Health Check: http://localhost:${port}/api/health
                 });
             }, 60 * 1000);
             webhookInterval.unref();
+
+            // Plan integral 1.5: the daily control. Asked every hour, it runs when the last run
+            // is a day old, so a server that was off catches up when it comes back.
+            dailyControlInterval = setInterval(() => {
+                dailyControl.runIfDue(24).catch(err => {
+                    console.error('[Control diario] Error:', err);
+                });
+            }, 60 * 60 * 1000);
+            dailyControlInterval.unref();
         });
         return httpServer;
     } catch (err) {
@@ -329,6 +342,7 @@ const shutdown = async (signal) => {
     if (stockFullReconcileInterval) clearInterval(stockFullReconcileInterval);
     if (stockDailyPushInterval) clearInterval(stockDailyPushInterval);
     if (arcaRecoveryInterval) clearInterval(arcaRecoveryInterval);
+    if (dailyControlInterval) clearInterval(dailyControlInterval);
     if (httpServer) {
         await new Promise((resolve) => httpServer.close(resolve));
     }

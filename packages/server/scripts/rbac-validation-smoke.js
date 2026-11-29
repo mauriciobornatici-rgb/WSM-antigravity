@@ -312,6 +312,27 @@ async function run() {
             expected: 403
         },
         {
+            name: 'cashier cannot read the daily control',
+            method: 'GET',
+            endpoint: '/api/controls/latest',
+            token: cashier,
+            expected: 403
+        },
+        {
+            name: 'manager can read the daily control',
+            method: 'GET',
+            endpoint: '/api/controls/latest',
+            token: manager,
+            expected: 200
+        },
+        {
+            name: 'manager cannot run the daily control',
+            method: 'POST',
+            endpoint: '/api/controls/run',
+            token: manager,
+            expected: 403
+        },
+        {
             name: 'warehouse cannot write off a lost shipment',
             method: 'POST',
             endpoint: '/api/shipments/11111111-1111-4111-8111-111111111111/write-off',
