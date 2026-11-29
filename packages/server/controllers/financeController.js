@@ -29,6 +29,8 @@ export const getOpenShift = catchAsync(async (req, res) => {
 export const openShift = catchAsync(async (req, res) => {
     const result = await cashRegisterService.openShift(req.params.id, {
         openingBalance: req.body.opening_balance,
+        differenceLimit: req.body.difference_limit ?? null,
+        confirmDifference: req.body.confirm_difference === true,
         // The actor is always the authenticated user; a client-supplied opened_by is ignored.
         openedBy: req.user?.id || null,
         // ADR-035: opening with another amount than the close before counted, above the limit.

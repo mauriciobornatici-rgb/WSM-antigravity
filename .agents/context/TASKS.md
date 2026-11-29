@@ -16,14 +16,14 @@ Objetivos del usuario: devoluciones trazadas (no hace falta seguir cada unidad v
 **Plan, hallazgos con evidencia y decisiones: [PLAN_INTEGRAL_2026-11-29](../../docs/execution/PLAN_INTEGRAL_2026-11-29.md).** Leelo antes de seguir.
 
 - Etapas: 0 poner a salvo, 1 base de operación, 2 envíos, 3 devoluciones, 4 contabilidad de uso diario, 5 salida a producción, 6 mantenimiento continuo.
-- **Avance 2026-11-29** (detalle en la sección "Avance" del plan, ADR-030 a ADR-035 y AUD-019/020):
-  - En `main` (`af95a12`): PR #13 y #16 a #20, con el CI en verde.
-  - Migraciones: 071 a 076 en QA y en las dos bases locales; 077 en QA y en `wsm_sports_erp`; 078 solo en QA.
-  - Rama `feat/decisiones-caja-y-reclamos`: decisiones del usuario sobre AUD-020 (ADR-035, migración 078): tope de la diferencia de caja, cuentas propias de faltante y sobrante, diferencia asentada al abrir el turno, reclamo al transportista por el envío extraviado.
-  - Evidencia de la rama: validate 0 (1113 + 123); coverage 95,83/90,30/93,18; `qa:integration` 183/183 (un archivo entero falló una vez sin aserción visible y no se reprodujo en 10 corridas); RBAC OK; E2E 6/6; simulación 176/176.
-  - Sin probar en el navegador: lo de esta rama, la baja del envío extraviado y las correcciones de AUD-020.
-- Próxima acción: mergear el PR de esta rama con el CI en verde y el OK del usuario; después 2.5 (transportista, código y novedades de Tiendanube), 3.5 cambio por otro producto, pruebas de cliente de las pantallas nuevas y editar el tope de caja desde Configuración.
-- Esperando al usuario: merge del PR; confirmar el importe del tope de caja ($ 5.000 por defecto) y la interpretación de la apertura con otro saldo; lo "sin decidir" de AUD-020; hosting (1.1); transportistas (2.8); mover las credenciales de producción (0.3).
+- **Avance 2026-11-29** (detalle en la sección "Avance" del plan, ADR-030 a ADR-036 y AUD-019 a AUD-021):
+  - En `main` (`dfb2be7`): PR #13 y #16 a #21, con el CI en verde.
+  - Migraciones: 071 a 078 en QA y en las dos bases locales; 079 solo en QA.
+  - Rama `feat/apertura-de-caja-y-pruebas`: tope de la diferencia de caja fijado al abrir cada turno (ADR-036, migración 079), apertura a ciegas con confirmación de la diferencia (AUD-021) y pruebas de cliente del control diario y del reintegro.
+  - **AUD-021 dejó dos hallazgos altos sin resolver, que dependen de decisiones del usuario:** el efectivo que se mueve entre un turno y el siguiente no se puede registrar, y los cobros en efectivo desde Clientes o Cobranzas no pasan por el turno. Mientras tanto, la diferencia asentada al abrir puede ser falsa.
+  - Probado en el navegador: reintegro por transferencia, pantalla "Control diario", abrir y cerrar caja con diferencia. Sin probar: la baja del envío extraviado, el reclamo al transportista y la apertura a ciegas con el tope.
+- Próxima acción: resolver con el usuario los puntos 1 y 2 de AUD-021; después 2.5 (Tiendanube en envíos) y 3.5 (cambio por otro producto).
+- Esperando al usuario: merge del PR de esta rama; decisiones de AUD-021; lo "sin decidir" de AUD-020; hosting (1.1); transportistas (2.8); mover las credenciales de producción (0.3).
 - Regla de trabajo: mirar el resultado de `gh pr checks` antes de mergear, nunca en el mismo comando.
 
 ## Objetivo

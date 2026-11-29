@@ -254,8 +254,10 @@ test('ADR-034: closing a shift posts what the count missed or found over, and no
 test('ADR-035: a difference above the limit of the business needs a manager, at the close and at the opening', async () => {
     const { default: cashRegisterService } = await import('../services/cashRegister.service.js');
     const { ACCOUNTS } = await import('../utils/paymentAccounts.js');
-    const [settingsRows] = await pool.query('SELECT cash_difference_approval_limit AS approval_limit FROM company_settings LIMIT 1');
-    const limit = Number(settingsRows[0]?.approval_limit ?? 5000);
+    const [[inForce]] = await pool.query(`SELECT COALESCE(
+        (SELECT lim.difference_limit FROM cash_shifts lim WHERE lim.difference_limit IS NOT NULL ORDER BY lim.opened_at DESC, lim.id LIMIT 1),
+        (SELECT cash_difference_approval_limit FROM company_settings LIMIT 1), 5000) AS value`);
+    const limit = Number(inForce.value);
     assert.ok(limit > 0, 'the business has a limit');
     const registerId = crypto.randomUUID();
     await pool.query("INSERT INTO cash_registers (id, name, status) VALUES (?, 'Caja límite QA', 'closed')", [registerId]);
@@ -302,4 +304,44 @@ test('ADR-035: a difference above the limit of the business needs a manager, at 
     assert.equal(fourth.opening_difference, over * 3 - (over + 940));
     assert.deepEqual(await postedLines('cash_shift_open', fourth.id), { [ACCOUNTS.CASH]: fourth.opening_difference, [ACCOUNTS.CASH_SURPLUSES]: -fourth.opening_difference });
     await cashRegisterService.closeShift(fourth.id, { actualBalance: over * 3, closedBy: null });
+
+    // ADR-036: the limit is set when the shift opens and holds for that shift.
+    // Real shifts are hours apart. Here they share a second: make the earlier ones older.
+    const settle = (lastId) => pool.query('UPDATE cash_shifts SET closed_at = NOW() - INTERVAL 1 HOUR, opened_at = NOW() - INTERVAL 2 HOUR WHERE cash_register_id = ? AND id <> ?', [registerId, lastId]);
+    await settle(fourth.id);
+    const strict = await cashRegisterService.openShift(registerId, { openingBalance: over * 3, openedBy: null, canApproveDifference: true, differenceLimit: 100 });
+    assert.equal(strict.difference_limit, 100);
+    await assert.rejects(
+        () => cashRegisterService.closeShift(strict.id, { actualBalance: over * 3 - 150, closedBy: null, canApproveDifference: false }),
+        (err) => err.statusCode === 409 && err.responseBody.error === 'difference_needs_approval' && err.responseBody.limit === 100
+    );
+    await cashRegisterService.closeShift(strict.id, { actualBalance: over * 3, closedBy: null, canApproveDifference: false });
+    await settle(strict.id);
+
+    // The next opening comes with that limit, and a cashier cannot change it.
+    await assert.rejects(
+        () => cashRegisterService.openShift(registerId, { openingBalance: over * 3, openedBy: null, canApproveDifference: false, differenceLimit: 99999 }),
+        (err) => err.statusCode === 403 && err.responseBody.error === 'limit_change_not_allowed' && err.responseBody.limit === 100
+    );
+    // The count is blind: a count that differs is shown and has to be confirmed before it is posted.
+    await assert.rejects(
+        () => cashRegisterService.openShift(registerId, { openingBalance: over * 3 - 50, openedBy: null, canApproveDifference: false, confirmDifference: false }),
+        (err) => err.statusCode === 409 && err.responseBody.error === 'opening_difference_unconfirmed'
+            && err.responseBody.difference === -50 && err.responseBody.last_closing_balance === over * 3
+    );
+    const [[untouched]] = await pool.query('SELECT status FROM cash_registers WHERE id = ?', [registerId]);
+    assert.equal(untouched.status, 'closed');
+    const inherited = await cashRegisterService.openShift(registerId, { openingBalance: over * 3 - 50, openedBy: null, canApproveDifference: false, confirmDifference: true });
+    assert.deepEqual([inherited.difference_limit, inherited.opening_difference], [100, -50]);
+    assert.deepEqual(await postedLines('cash_shift_open', inherited.id), { [ACCOUNTS.CASH_SHORTAGES]: 50, [ACCOUNTS.CASH]: -50 });
+    const [registers] = await cashRegisterService.listCashRegisters().then((rows) => [rows.filter((row) => row.id === registerId)]);
+    assert.deepEqual([Number(registers[0].difference_limit), Number(registers[0].current_difference_limit)], [100, 100]);
+    assert.equal(registers[0].last_closing_balance, undefined, 'the list does not tell what the last close counted');
+    await cashRegisterService.closeShift(inherited.id, { actualBalance: over * 3 - 50, closedBy: null, canApproveDifference: false });
+    await settle(inherited.id);
+
+    // Leave the limit in force as it was for the other tests.
+    const restore = await cashRegisterService.openShift(registerId, { openingBalance: over * 3 - 50, openedBy: null, canApproveDifference: true, differenceLimit: limit });
+    await cashRegisterService.closeShift(restore.id, { actualBalance: over * 3 - 50, closedBy: null });
+    await settle(restore.id);
 });

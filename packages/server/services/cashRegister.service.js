@@ -32,19 +32,29 @@ async function postCashMovement(connection, { type, method, amount, referenceId,
 const roundMoney = (value) => Math.round(Number(value || 0) * 100) / 100;
 const DEFAULT_DIFFERENCE_LIMIT = 5000;
 
+// The limit in force (ADR-036): the one the last shift was opened with. Before any shift carried
+// one, the value of the business settings, and without that row, the default of its column.
+const CURRENT_LIMIT_SQL = `COALESCE(
+    (SELECT lim.difference_limit FROM cash_shifts lim WHERE lim.difference_limit IS NOT NULL ORDER BY lim.opened_at DESC, lim.id LIMIT 1),
+    (SELECT cash_difference_approval_limit FROM company_settings LIMIT 1),
+    ${DEFAULT_DIFFERENCE_LIMIT})`;
+
+async function currentDifferenceLimit(connection) {
+    const [rows] = await connection.query(`SELECT ${CURRENT_LIMIT_SQL} AS difference_limit`);
+    return Number(rows[0]?.difference_limit ?? DEFAULT_DIFFERENCE_LIMIT);
+}
+
 /**
- * ADR-035: a count that differs from what was expected by more than the limit of the business
- * is not for a cashier alone. A manager, an administrator or whoever keeps the books does it.
+ * ADR-035 and ADR-036: a count that differs from what was expected by more than the limit the
+ * shift was opened with is not for a cashier alone. A manager, an administrator or whoever
+ * keeps the books does it.
  */
-async function assertDifferenceAllowed(connection, difference, canApproveDifference) {
+function assertDifferenceAllowed(difference, limit, canApproveDifference) {
     if (canApproveDifference || difference === 0) return;
-    const [settings] = await connection.query('SELECT cash_difference_approval_limit AS approval_limit FROM company_settings LIMIT 1');
-    // A business with no settings row yet gets the default of the column (migration 078).
-    const limit = Number(settings[0]?.approval_limit ?? DEFAULT_DIFFERENCE_LIMIT);
     if (Math.abs(difference) > limit) {
         throw businessError(409, {
             error: 'difference_needs_approval',
-            message: `La diferencia con lo esperado es de $ ${Math.abs(difference).toFixed(2)} y supera el máximo de $ ${limit.toFixed(2)}. Contá de nuevo; si la diferencia es real, lo tiene que hacer un gerente, un administrador o quien lleva la contabilidad.`,
+            message: `La diferencia con lo esperado es de $ ${Math.abs(difference).toFixed(2)} y supera el tope de $ ${limit.toFixed(2)} con el que se abrió la caja. Contá de nuevo; si la diferencia es real, lo tiene que hacer un gerente, un administrador o quien lleva la contabilidad.`,
             difference,
             limit,
         });
@@ -71,7 +81,10 @@ async function postCountDifference(connection, { difference, referenceType, refe
 class CashRegisterService {
     async listCashRegisters() {
         const [rows] = await pool.query(`
-        SELECT cr.*, cs.opened_at, cs.opening_balance, cs.expected_balance
+        SELECT cr.*, cs.opened_at, cs.opening_balance, cs.expected_balance,
+               cs.difference_limit,
+               -- ADR-036: the limit in force, proposed when the next shift opens.
+               ${CURRENT_LIMIT_SQL} AS current_difference_limit
         FROM cash_registers cr
         LEFT JOIN cash_shifts cs ON cr.current_shift_id = cs.id
         ORDER BY cr.name ASC
@@ -118,7 +131,7 @@ class CashRegisterService {
     }
 
     // The actor (`openedBy`) is always the authenticated user, never the request body.
-    async openShift(registerId, { openingBalance, openedBy, ipAddress, canApproveDifference = true }) {
+    async openShift(registerId, { openingBalance, openedBy, ipAddress, canApproveDifference = true, differenceLimit = null, confirmDifference = true }) {
         const connection = await pool.getConnection();
 
         try {
@@ -135,20 +148,44 @@ class CashRegisterService {
 
             // ADR-035 (usuario, 2026-11-29): the drawer opens with what the close before counted.
             // Any other amount is cash that went missing, or appeared, between the two counts.
+            // Cents once: what is stored, compared and posted is the same amount.
+            const openingAmount = roundMoney(openingBalance);
             const [previous] = await connection.query(
                 "SELECT actual_balance FROM cash_shifts WHERE cash_register_id = ? AND status = 'closed' ORDER BY closed_at DESC, id LIMIT 1",
                 [registerId]
             );
             const openingDifference = previous.length > 0 && previous[0].actual_balance != null
-                ? roundMoney(Number(openingBalance || 0) - Number(previous[0].actual_balance))
+                ? roundMoney(openingAmount - Number(previous[0].actual_balance))
                 : 0;
-            await assertDifferenceAllowed(connection, openingDifference, canApproveDifference);
+            // ADR-036 (usuario, 2026-11-29): the limit is set when the shift opens. It comes with
+            // the one in force; another value is a change of policy, not for a cashier.
+            const limitInForce = await currentDifferenceLimit(connection);
+            const differenceLimitValue = differenceLimit == null ? limitInForce : roundMoney(differenceLimit);
+            if (!canApproveDifference && differenceLimitValue !== limitInForce) {
+                throw businessError(403, {
+                    error: 'limit_change_not_allowed',
+                    message: `El tope de diferencia vigente es de $ ${limitInForce.toFixed(2)}. Cambiarlo lo hace un gerente, un administrador o quien lleva la contabilidad.`,
+                    limit: limitInForce,
+                });
+            }
+            assertDifferenceAllowed(openingDifference, differenceLimitValue, canApproveDifference);
+            // AUD-021: the opening count is blind (the screen does not show what the close before
+            // counted). A count that differs is shown and has to be confirmed before it is posted.
+            if (openingDifference !== 0 && !confirmDifference) {
+                const lastCount = Number(previous[0].actual_balance);
+                throw businessError(409, {
+                    error: 'opening_difference_unconfirmed',
+                    message: `Contaste $ ${openingAmount.toFixed(2)} y el último cierre de esta caja contó $ ${lastCount.toFixed(2)}: hay $ ${Math.abs(openingDifference).toFixed(2)} ${openingDifference < 0 ? 'menos' : 'más'}. Contá de nuevo. Si es correcto, confirmá y queda anotado como ${openingDifference < 0 ? 'faltante' : 'sobrante'} de caja.`,
+                    difference: openingDifference,
+                    last_closing_balance: lastCount,
+                });
+            }
 
             const shiftId = crypto.randomUUID();
             await connection.query(`
-            INSERT INTO cash_shifts (id, cash_register_id, opened_by, opening_balance, expected_balance, status, opening_difference)
-            VALUES (?, ?, ?, ?, ?, 'open', ?)
-        `, [shiftId, registerId, openedBy, openingBalance || 0, openingBalance || 0, openingDifference]);
+            INSERT INTO cash_shifts (id, cash_register_id, opened_by, opening_balance, expected_balance, status, opening_difference, difference_limit)
+            VALUES (?, ?, ?, ?, ?, 'open', ?, ?)
+        `, [shiftId, registerId, openedBy, openingAmount, openingAmount, openingDifference, differenceLimitValue]);
             const openingEntry = await postCountDifference(connection, {
                 difference: openingDifference, referenceType: 'cash_shift_open', referenceId: shiftId, moment: 'entre el cierre anterior y la apertura',
             });
@@ -165,16 +202,17 @@ class CashRegisterService {
                 entity_id: shiftId,
                 new_values: {
                     cash_register_id: registerId,
-                    opening_balance: openingBalance || 0,
+                    opening_balance: openingAmount,
                     opened_by: openedBy,
                     status: 'open',
                     opening_difference: openingDifference,
+                    difference_limit: differenceLimitValue,
                     difference_posted: Boolean(openingEntry)
                 },
                 ip_address: ipAddress
             }, connection);
             await connection.commit();
-            return { id: shiftId, success: true, opening_difference: openingDifference };
+            return { id: shiftId, success: true, opening_difference: openingDifference, difference_limit: differenceLimitValue };
         } catch (err) {
             await connection.rollback();
             throw err;
@@ -211,7 +249,9 @@ class CashRegisterService {
             const expectedBalance = summary.expected_balance;
             const actualBalanceNumber = Number(actualBalance || 0);
             const difference = roundMoney(actualBalanceNumber - expectedBalance);
-            await assertDifferenceAllowed(connection, difference, canApproveDifference);
+            // The limit this shift was opened with. A shift opened before ADR-036 uses the one in force.
+            const limit = shift.difference_limit == null ? await currentDifferenceLimit(connection) : Number(shift.difference_limit);
+            assertDifferenceAllowed(difference, limit, canApproveDifference);
 
             await connection.query(`
             UPDATE cash_shifts

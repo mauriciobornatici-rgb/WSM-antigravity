@@ -669,7 +669,11 @@ export const cardSettlementSchema = z.object({
 });
 
 export const cashShiftOpenSchema = z.object({
-  opening_balance: z.coerce.number().min(0),
+  opening_balance: z.coerce.number().min(0).max(999999999.99),
+  // ADR-036: the limit for a cash difference during this shift. Without it, the one in force.
+  difference_limit: z.coerce.number().min(0).max(999999999.99).multipleOf(0.01).optional(),
+  // AUD-021: the count differs from the close before and whoever opens has seen it and confirms.
+  confirm_difference: z.boolean().optional(),
   opened_by: optionalUuidSchema,
 });
 

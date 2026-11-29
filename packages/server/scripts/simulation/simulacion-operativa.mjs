@@ -297,7 +297,7 @@ async function main() {
             const shift = current.shift || current;
             await call('POST', `/api/cash-shifts/${shift.id}/close`, { actual_balance: Number(shift.expected_balance || 0), notes: 'Cierre previo a simulación' });
         }
-        const opened = await call('POST', `/api/cash-registers/${ctx.register.id}/open`, { opening_balance: 20000 });
+        const opened = await call('POST', `/api/cash-registers/${ctx.register.id}/open`, { opening_balance: 20000, confirm_difference: true });
         ctx.shift = opened.shift || opened;
         ctx.cashExpected = 20000;
         // ADR-035: abrir con otro importe que el contado en el cierre anterior se asienta como faltante o sobrante.

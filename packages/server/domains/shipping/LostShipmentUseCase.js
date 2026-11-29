@@ -125,7 +125,7 @@ class LostShipmentUseCase {
         }
         // ADR-035 (usuario): written off as a loss, with the claim to the carrier being followed.
         await connection.query(
-            "UPDATE shipments SET carrier_claim_status = 'open', carrier_claim_updated_at = NOW(), carrier_claim_updated_by = ? WHERE id = ? AND carrier_claim_status IS NULL",
+            "UPDATE shipments SET carrier_claim_status = 'open', carrier_claim_updated_at = NOW(), carrier_claim_updated_by = ? WHERE id = ? AND carrier_claim_status IS NULL AND (carrier_id IS NOT NULL OR carrier_name IS NOT NULL)",
             [userId, shipmentId]
         );
             await connection.query(

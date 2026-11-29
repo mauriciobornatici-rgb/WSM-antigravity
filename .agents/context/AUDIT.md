@@ -1,5 +1,34 @@
 # Evidencia de revisión — WSM SportsERP
 
+## AUD-021 — 2026-11-29 — ADR-035 y ADR-036 (reglas de caja y reclamo al transportista): `guardian-integridad`
+
+Revisión de lo mergeado en el PR #21 (`af95a12..dfb2be7`) y de la rama `feat/apertura-de-caja-y-pruebas`. Solo integridad: no se corrieron seguridad, UX ni el auditor externo sobre este incremento.
+
+**Verificado sano:** aperturas simultáneas de la misma caja, cierre y apertura cruzados, el tope en los dos puntos, y que la diferencia guardada y el asiento usan el mismo importe en la misma transacción. El reclamo no toca stock ni contabilidad.
+
+**Corregido**
+- Apertura precargada con el último cierre (M6): el cajero confirmaba sin contar. Ahora el conteo es a ciegas y una diferencia se muestra y se confirma antes de asentarse.
+- Importe inicial redondeado a centavos una sola vez y con máximo en el esquema.
+- El reclamo al transportista se abre solo si el envío tenía transportista.
+
+**Pendiente de decisión del usuario (lo importante)**
+1. **Efectivo que entra o sale de la caja entre un turno y el siguiente (alto).** No hay forma de registrarlo: los traspasos exigen un turno abierto. Si a la noche se retira la plata y a la mañana se abre con el cambio, la apertura asienta un faltante falso y Caja 2 no recibe el ingreso. Y al revés con el cambio de la mañana. Hace falta decidir cómo se registran el retiro después del cierre y el cambio de la mañana.
+2. **Cobros en efectivo que no pasan por el turno (alto, ya existía).** Cobrar una factura o una cuenta corriente en efectivo desde Clientes o Cobranzas debita Caja en la contabilidad pero no deja línea en el turno. Si esa plata va a la caja, el arqueo la asienta otra vez como sobrante.
+3. **El tope se esquiva con un egreso o ingreso de caja suelto** (medio): con el mismo permiso y sin tope.
+4. **El tope es por cada apertura o cierre, no acumulado** (medio).
+5. **El gerente no puede abrir ni cerrar cajas** (medio): no tiene el permiso de caja. Los mensajes dicen "un gerente" pero hoy solo aprueban el administrador y quien lleva la contabilidad.
+6. **El fondo de la primera apertura de una caja nueva** no entra a la contabilidad (medio).
+7. **Venta sin conexión sincronizada después del cierre** (medio): deja un sobrante en un turno y un faltante en el siguiente.
+8. Motivo obligatorio cuando un supervisor abre o cierra con una diferencia sobre el tope.
+9. Reclamo: tope del importe recuperado y cruce con el ingreso real.
+
+**Pendiente técnico anotado**
+- El último cierre y el tope vigente se eligen por fecha con precisión de segundo: dos turnos en el mismo segundo no se distinguen (solo pasa en pruebas).
+- `createCashTransaction` y `closeShift` bloquean caja y turno en orden cruzado (ya existía).
+- El control diario corta en 10 filas y cuenta sobre esas.
+- Un envío extraviado dado de baja antes de la migración 078 no puede tener reclamo.
+- Control sugerido: comparar el saldo contable de Caja con la suma de los últimos conteos.
+
 ## AUD-020 — 2026-11-29 — ADR-032 a ADR-034 (envío extraviado, reintegro, control diario, cierre de caja, respaldos): `guardian-integridad`, `revisor-seguridad` y `revisor-ux`
 
 Revisión de lo mergeado después de `c481d25` (PR #18 y #19) y de la rama `feat/cierre-de-caja-y-respaldos` (PR #20). No se corrió el auditor externo. Cada hallazgo se verificó en el código antes de corregirlo.

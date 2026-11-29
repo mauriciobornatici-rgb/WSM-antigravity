@@ -286,6 +286,9 @@ export type CashRegister = {
     opened_at?: string | null;
     opening_balance?: number | null;
     expected_balance?: number | null;
+    /** Tope de diferencia con el que se abrió el turno en curso, y el vigente para la próxima apertura. */
+    difference_limit?: number | string | null;
+    current_difference_limit?: number | string | null;
 };
 
 export type CashShiftSummary = {
@@ -317,6 +320,10 @@ export type ShiftPaymentCreateResponse = {
 
 export type ShiftOpenInput = {
     opening_balance: number;
+    /** Tope de diferencia de caja de este turno (ADR-036). Sin indicarlo, el vigente. */
+    difference_limit?: number;
+    /** Se vio la diferencia con el último cierre y se confirma la apertura. */
+    confirm_difference?: boolean;
     opened_by?: string;
 };
 
