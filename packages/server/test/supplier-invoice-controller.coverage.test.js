@@ -248,10 +248,10 @@ test('getPendingSupplierInvoices computes paid and pending amounts', async (t) =
             return [[{ supplier_invoice_id: 'i1', paid_amount: '40' }, { supplier_invoice_id: 'i3', paid_amount: null }]];
         }
         // ADR-029: the supplier's credit notes against an invoice lower what is left to pay.
-        if (statement.includes('FROM supplier_credit_notes')) return [[{ supplier_invoice_id: 'i1', credited_amount: '10.5' }]];
+        if (statement.includes('FROM supplier_credit_notes')) return [[{ supplier_invoice_id: 'i1', credited_amount: '10.5', applied_amount: '10' }]];
         return [[
-            { id: 'i1', total_amount: '100' },
-            { id: 'i2', total_amount: '30' },
+            { id: 'i1', total_amount: '100', credit_expected_amount: '45' },
+            { id: 'i2', total_amount: '30', credit_expected_amount: '8.25' },
             { id: 'i3', total_amount: null }
         ]];
     });
@@ -261,6 +261,7 @@ test('getPendingSupplierInvoices computes paid and pending amounts', async (t) =
     assert.deepEqual(calls[1].params, [['i1', 'i2', 'i3']]);
     assert.deepEqual(calls[2].params, [['i1', 'i2', 'i3']]);
     assert.deepEqual(res.body.map((r) => [r.paid_amount, r.credited_amount, r.pending_amount]), [[40, 10.5, 49.5], [0, 0, 30], [0, 0, 0]]);
+    assert.deepEqual(res.body.map((r) => r.credit_pending_amount), [35, 8.25, 0]);
 });
 
 test('getPendingSupplierInvoices never reports negative pending amount', async (t) => {

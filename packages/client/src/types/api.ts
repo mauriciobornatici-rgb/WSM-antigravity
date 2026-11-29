@@ -532,5 +532,6 @@ export type PendingSupplierInvoiceResponse = {
     total_amount: number;
     paid_amount: number;
     pending_amount: number;
+    credit_pending_amount: number;
     payment_status: "pending" | "partial" | "paid";
 };

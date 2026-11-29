@@ -124,7 +124,7 @@ export class SupplierService {
             const [creditRows] = await connection.query(
                 `SELECT COALESCE(SUM(si.credit_expected_amount - COALESCE(cn.applied, 0)), 0) AS pending
                  FROM supplier_invoices si
-                 LEFT JOIN (SELECT supplier_invoice_id, SUM(applied_amount) AS applied FROM supplier_credit_notes GROUP BY supplier_invoice_id) cn
+                 LEFT JOIN (SELECT supplier_invoice_id, SUM(applied_amount) AS applied FROM supplier_credit_notes WHERE corrected_at IS NULL GROUP BY supplier_invoice_id) cn
                    ON cn.supplier_invoice_id = si.id
                  WHERE si.supplier_id = ? AND si.credit_expected_amount > 0`,
                 [id]

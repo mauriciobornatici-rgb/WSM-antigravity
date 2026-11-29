@@ -29,7 +29,7 @@ Sistema ERP integral y omnicanal para tiendas de deportes (WSM SportsERP), que c
 - Sincronización masiva con tiendas online externas que no sean Tiendanube en esta etapa.
 
 ## Restricciones Técnicas
-- Node.js 20+, MySQL 8+.
+- Node.js 24+, MySQL 8+.
 - Mantener cobertura de pruebas en backend superior al 90% en líneas, ramas y funciones.
 - Cobertura de tipos TypeScript al 100% (sin `@ts-ignore` sin justificación explícita).
 - Preservar compatibilidad en dispositivos móviles de bodega (ancho mínimo 320 px).
@@ -51,5 +51,5 @@ Sistema ERP integral y omnicanal para tiendas de deportes (WSM SportsERP), que c
 ## Evidencia actual
 
 Los objetivos de cobertura/tipado anteriores son criterios, no resultados medidos.
-El backend actual es JavaScript y no tiene lint/typecheck configurados.
+El backend usa JavaScript y ESLint. El chequeo estático de TypeScript cubre el cliente y los contratos compartidos.
 Consultar [QUALITY](QUALITY.md) y [AUDIT](AUDIT.md) para el alcance real y los gates pendientes.

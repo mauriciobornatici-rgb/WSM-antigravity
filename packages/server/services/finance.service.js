@@ -943,7 +943,7 @@ class FinanceService {
                 const paidBefore = this._roundMoney(paymentRows[0]?.paid_amount || 0);
                 // ADR-029: the supplier's credit notes against this invoice lower what is left to pay.
                 const [creditRows] = await connection.query(
-                    'SELECT COALESCE(SUM(total_amount), 0) AS credited FROM supplier_credit_notes WHERE supplier_invoice_id = ?',
+                    'SELECT COALESCE(SUM(total_amount), 0) AS credited FROM supplier_credit_notes WHERE supplier_invoice_id = ? AND corrected_at IS NULL',
                     [invoiceId]
                 );
                 const credited = this._roundMoney(creditRows[0]?.credited || 0);

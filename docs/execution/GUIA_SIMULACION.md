@@ -12,13 +12,17 @@ Entorno de práctica para recorrer **todos los procesos** con datos de una tiend
 | Abrirla también a otras computadoras de la misma red wifi | `powershell -File scripts\simulacion.ps1 -Red` (muestra la dirección, por ejemplo `http://192.168.1.15:5173`) |
 | Volver al entorno de desarrollo habitual | `powershell -File scripts\dev-local.ps1` |
 
-La aplicación queda en **http://localhost:5173** y la API en el puerto 3001. Los dos entornos usan los mismos puertos: el script de cada uno cierra el otro antes de arrancar.
+La aplicación queda en **http://localhost:5173** y la API en el puerto 3001. Con `-Red`, usá la dirección de la red privada que imprime el script, también desde la computadora que lo ejecuta.
+
+Los dos entornos comparten los puertos y el contenedor Docker local `wsm_local_db`, publicado en `127.0.0.1:3319`. El lanzador reutiliza el entorno elegido si está sano. Al cambiar de modo cierra únicamente la API y el cliente iniciados por estos scripts desde esta copia del proyecto. Si un puerto está ocupado por otro proceso, incluso una instancia de una versión anterior del lanzador, informa el PID para que puedas identificarlo y cerrarlo si corresponde.
+
+El mensaje de arranque confirma acceso a la base seleccionada, la salud de la API y la respuesta del cliente web. Si se interrumpió la carga inicial de los datos de práctica, `-Reiniciar` permite repetirla desde cero y elimina los datos anteriores de `wsm_simulacion`.
 
 Si algo no arranca, los registros quedan en `%TEMP%\wsm_simulacion.out.log` y `%TEMP%\wsm_simulacion.err.log` (API) y en `%TEMP%\wsm_web.out.log` (aplicación web).
 
 ## 2. Usuarios
 
-Contraseña de todos, solo para esta base de simulación: **`Simulacion2026!`**
+En una simulación recién creada, la contraseña inicial de los usuarios de práctica es **`Simulacion2026!`**. Al abrir una simulación existente, cada usuario conserva su contraseña vigente.
 
 | Usuario | Rol | Para probar |
 |---|---|---|

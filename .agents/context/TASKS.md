@@ -1,5 +1,26 @@
 # Tarea actual — WSM SportsERP
 
+## Reanudación — 2026-11-17
+
+Rama local del PR 13. El usuario delegó las decisiones de compras y dejó las vinculaciones ARCA y Tiendanube para el final. Ver [criterios de compras](../../docs/execution/CRITERIOS_COMPRAS_NOTAS_PROVEEDOR.md) y [ensayo de restauración](../../docs/execution/STATE.md).
+
+- Ensayo histórico aislado con MySQL 8.0.46 y colación utf8mb4_unicode_ci. Tres contraasientos de ensayo (dos necesitan respaldo documental en producción); valuación simulada con las tres diferencias en cero. Un artículo sin costo. Roundtrip del exportador nuevo: 72 tablas, 1.233 filas y seis triggers iguales.
+- Arranque local y simulación con identificación del proceso, guardas de destino y disponibilidad. Windows PowerShell 5.1: 11 casos. Simulación operativa anterior a 071: 171/171. Preflight QA detectó tres huérfanos y un proveedor discordante en fixtures; salida limpia después de retirarlos.
+- IVA por tasa, aviso en pagos y nota asociada: prueba dirigida MySQL 5/5 antes del bloque de correcciones. El usuario autorizó aplicar 071 solo en wsm_qa; bootstrap completado. En verificación: correcciones internas y reintegros bancarios; registrar resultados finales aquí.
+- Producción queda separada del ensayo: verificar versión y respaldo reciente, costos, documentos y reparaciones previas antes del CHECK de inventario 070. Para homologación aún faltan habilitaciones de prueba.
+
+## Plan integral — 2026-11-29 (propuesto, sin empezar; sin cambios de código)
+
+Objetivos del usuario: devoluciones trazadas (no hace falta seguir cada unidad vendida), envíos trazados con transportista, y una aplicación confiable para ventas, depósito, envíos y contabilidad (la lleva su esposa). Análisis de lectura: no se corrieron gates ni se revisaron en detalle los 46 archivos sin commitear.
+
+**Plan, hallazgos con evidencia y decisiones: [PLAN_INTEGRAL_2026-11-29](../../docs/execution/PLAN_INTEGRAL_2026-11-29.md).** Leelo antes de seguir.
+
+- Etapas: 0 poner a salvo, 1 base de operación, 2 envíos, 3 devoluciones, 4 contabilidad de uso diario, 5 salida a producción, 6 mantenimiento continuo.
+- **Avance 2026-11-29:** PR #14 (`fix/etapa-0-poner-a-salvo`, apilado sobre el #13, hecho en `.claude/worktrees/etapa0`). Hecho: 0.2, 0.4, 0.5, 0.6, 0.7, 4.1, 4.6 y parte de 3.1, 3.2 y 3.4. Detalle en la sección "Avance" del plan. Sin migraciones.
+  - Evidencia: validate 0 (1063 + 119); coverage 96,93/90,49/94,80; `qa:integration` 161/161; RBAC OK; E2E 6/6; simulación 171/171 ×2 sobre QA recreada.
+  - Corrección al análisis: el reintegro en efectivo ya existe en el servidor (pago de turno de tipo reintegro); le falta pantalla.
+- Próxima acción: etapas 2 y 3 (envíos y devoluciones), que necesitan migraciones.
+- Esperando al usuario: merge de los PR #13 y #14; autorización de las migraciones de envíos y devoluciones; hosting (1.1); transportistas (2.8); mover las credenciales de producción (0.3).
 ## Objetivo
 
 Endurecer la app (seguridad, confiabilidad, mantenibilidad, UX) con la capa Claude

@@ -55,7 +55,7 @@ export async function checkInventoryValuation(connection) {
     );
     const [[creditPending]] = await connection.query(
         `SELECT COALESCE((SELECT SUM(credit_expected_amount) FROM supplier_invoices), 0)
-              - COALESCE((SELECT SUM(applied_amount) FROM supplier_credit_notes), 0) AS value`
+              - COALESCE((SELECT SUM(applied_amount) FROM supplier_credit_notes WHERE corrected_at IS NULL), 0) AS value`
     );
 
     const differenceCents = cents(ledger.balance) - cents(valued.value);

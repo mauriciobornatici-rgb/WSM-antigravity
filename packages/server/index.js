@@ -248,7 +248,7 @@ app.use(globalErrorHandler);
 const startServer = async () => {
     try {
         await initDatabase();
-        httpServer = app.listen(port, () => {
+        httpServer = app.listen({ port, host: process.env.WSM_LOCAL_BIND_ADDRESS || undefined }, () => {
             console.log(`
 =========================================
 WSM SportsERP Backend Started

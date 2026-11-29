@@ -487,9 +487,8 @@ export function SupplierInvoiceForm({
                             <div className="space-y-0.5">
                                 <Label htmlFor="expect-credit-note" className="cursor-pointer">El proveedor cobró unidades de más</Label>
                                 <p id="expect-credit-note-help" className="text-xs text-muted-foreground">
-                                    Marcalo si la factura cobra más unidades de las que llegaron (o que ya estaban facturadas o devueltas) y el
-                                    proveedor va a mandar una nota de crédito. Lo cobrado de más queda en «Notas de crédito a recibir» hasta que
-                                    cargues esa nota.
+                                    Marcá esta opción solo si acordaste con el proveedor una nota de crédito por las unidades cobradas de más.
+                                    El importe queda en «Notas de crédito a recibir» hasta registrar la nota. Si falta una entrega, dejá la casilla desmarcada y registrá su remito cuando llegue.
                                 </p>
                             </div>
                         </div>

@@ -711,6 +711,7 @@ async function main() {
         client_balance: ctx.client ? await clientBalance(ctx.client.id) : null,
     };
     fs.writeFileSync(new URL(`./resultado-${RUN}.json`, import.meta.url), JSON.stringify({ summary, results }, null, 2));
+    if (summary.failed_checks.length || summary.failed_steps.length) process.exitCode = 1;
     console.log('\n===== RESUMEN =====');
     console.log(JSON.stringify(summary, null, 2));
     await db.end();

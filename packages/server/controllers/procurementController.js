@@ -8,6 +8,7 @@ import qualityCheckService from '../domains/procurement/QualityCheckService.js';
 import supplierInvoiceService from '../domains/procurement/SupplierInvoiceService.js';
 import supplierReturnService from '../domains/procurement/SupplierReturnService.js';
 import supplierPaymentService from '../domains/procurement/SupplierPaymentService.js';
+import { listSupplierBankRefunds, registerSupplierBankRefund } from '../domains/procurement/supplierBankRefund.js';
 
 export const getPurchaseOrders = catchAsync(async (req, res) => {
     const orders = await purchaseOrderService.getPurchaseOrders(req.query);
@@ -124,6 +125,15 @@ export const approveReturn = catchAsync(async (req, res) => {
         }
         throw err;
     }
+});
+
+export const getSupplierBankRefunds = catchAsync(async (req, res) => {
+    res.json(await listSupplierBankRefunds(req.query.supplier_id));
+});
+
+export const createSupplierBankRefund = catchAsync(async (req, res) => {
+    const refund = await registerSupplierBankRefund(req.body, req.user?.id, getRequestIp(req));
+    res.status(refund.idempotent_replay ? 200 : 201).json(refund);
 });
 
 export const getSupplierPayments = catchAsync(async (req, res) => {

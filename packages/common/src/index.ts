@@ -6,3 +6,4 @@ export * from './schemas/erp.js';
 export * from './schemas/onlineStore.js';
 export * from './schemas/imports.js';
 export * from './permissions.js';
+export * from './supplierCreditVat.js';

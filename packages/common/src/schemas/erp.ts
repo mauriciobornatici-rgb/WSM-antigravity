@@ -173,6 +173,17 @@ export const supplierPaymentFiltersSchema = z.object({
   supplier_id: optionalUuidSchema,
 });
 
+export const supplierBankRefundFiltersSchema = z.object({ supplier_id: uuidSchema });
+export const supplierBankRefundCreateSchema = z.object({
+  supplier_id: uuidSchema,
+  idempotency_key: uuidSchema,
+  amount: z.number().positive().max(MAX_DOCUMENT_AMOUNT).multipleOf(0.01),
+  currency: z.string().regex(/^[A-Z]{3}$/),
+  bank_reference: z.string().trim().min(1).max(100),
+  credited_on: z.iso.date(),
+}).strict();
+export type SupplierBankRefundInput = z.infer<typeof supplierBankRefundCreateSchema>;
+
 export const supplierPaymentCreateSchema = z.object({
   // One key per payment attempt: a retry returns the payment already registered (ADR-015).
   idempotency_key: uuidSchema.optional(),
@@ -242,13 +253,17 @@ export const supplierInvoiceCreateSchema = z.object({
   expect_credit_note: z.boolean().optional(),
 });
 
-const purchaseVatRateSchema = z.coerce.number().refine((rate) => [0, 2.5, 5, 10.5, 21, 27].includes(rate), {
+const purchaseVatRateSchema = z.union([z.number(), z.string().trim().min(1)]).pipe(z.coerce.number()).refine((rate) => [0, 2.5, 5, 10.5, 21, 27].includes(rate), {
   message: 'Alícuota no válida (0, 2,5, 5, 10,5, 21 o 27 %)',
 });
 
 export const supplierCreditNoteFiltersSchema = z.object({
   supplier_id: optionalUuidSchema,
   supplier_invoice_id: optionalUuidSchema,
+});
+
+export const supplierCreditNoteCorrectionSchema = z.object({
+  reason: z.string().trim().min(1, 'Indicá el motivo de la corrección').max(500),
 });
 
 // ADR-029: the supplier's credit note for units its invoice charged of more. It carries the

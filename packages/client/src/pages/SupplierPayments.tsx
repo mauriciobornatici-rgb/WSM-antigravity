@@ -190,6 +190,8 @@ export default function SupplierPaymentsPage() {
         return total;
     }, [supplierInvoices, selectedInvoiceIds]);
 
+    const hasExpectedCredit = supplierInvoices.some((inv) => selectedInvoiceIds.has(inv.id) && inv.credit_pending_amount > 0);
+
     const totalToRegister = useMemo(() => {
         return paymentLines.reduce((sum, line) => sum + Number(line.amount || 0), 0);
     }, [paymentLines]);
@@ -523,6 +525,9 @@ export default function SupplierPaymentsPage() {
                                                                     <Receipt className="h-4 w-4 text-muted-foreground" />
                                                                     {formatInvoiceLabel(inv)}
                                                                 </div>
+                                                                {inv.credit_pending_amount > 0 && (
+                                                                    <p className="mt-1 text-xs text-amber-800 dark:text-amber-300">NC a recibir {formatMoney(inv.credit_pending_amount)}{inv.invoice_type === 'A' || inv.invoice_type === 'M' ? ' netos' : inv.invoice_type === 'B' ? ' con IVA' : ''}</p>
+                                                                )}
                                                             </TableCell>
                                                             <TableCell className="text-muted-foreground">{new Date(inv.issue_date || "").toLocaleDateString()}</TableCell>
                                                             <TableCell className="text-right font-mono text-foreground">{formatMoney(inv.total_amount)}</TableCell>
@@ -709,7 +714,12 @@ export default function SupplierPaymentsPage() {
                                         ) : null}
                                     </div>
                                 </CardContent>
-                                <CardFooter className="pb-6">
+                                <CardFooter className="flex-col gap-3 pb-6">
+                                    {hasExpectedCredit && (
+                                        <p role="status" className="w-full rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-300">
+                                            Las facturas seleccionadas tienen notas de crédito por recibir. Podés pagar el saldo indicado. La deuda y, cuando corresponde, el IVA se reducen al registrar la nota del proveedor.
+                                        </p>
+                                    )}
                                     <Button
                                         onClick={() => registerBulk()}
                                         disabled={isSubmitDisabled}
