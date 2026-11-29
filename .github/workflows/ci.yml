@@ -17,7 +17,7 @@ concurrency:
 jobs:
   validate:
     name: Deterministic Quality Gates
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout repository
@@ -55,7 +55,7 @@ jobs:
 
   isolated-tests:
     name: Isolated Backend Tests and Coverage
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout repository
@@ -81,7 +81,7 @@ jobs:
 
   e2e:
     name: Playwright Chromium E2E
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout repository
@@ -110,7 +110,7 @@ jobs:
 
   mysql-qa:
     name: Ephemeral MySQL QA Smokes
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout repository
