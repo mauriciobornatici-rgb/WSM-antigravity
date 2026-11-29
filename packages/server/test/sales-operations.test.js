@@ -169,7 +169,7 @@ test('dispatchOrder rolls back when the order does not exist', async (t) => {
     let rolledBack = false;
     const connection = mockPool(t, async () => [[]]);
     connection.rollback = async () => { rolledBack = true; };
-    await assert.rejects(() => salesService.dispatchOrder('missing', { shipping_method: 'delivery' }, 'u-1'), /Order not found/);
+    await assert.rejects(() => salesService.dispatchOrder('missing', { shipping_method: 'delivery' }, 'u-1'), /Pedido no encontrado/);
     assert.equal(rolledBack, true);
 });
 
@@ -177,6 +177,8 @@ test('dispatchOrder preserves all delivery details for home shipping', async (t)
     const calls = [];
     mockPool(t, async (sql, params) => {
         calls.push({ sql: String(sql), params });
+        if (String(sql).includes('FROM carriers')) return [[{ id: 'c1', name: 'Andreani', active: 1 }]];
+        if (String(sql).includes('FROM shipments')) return [[]];
         if (String(sql).includes('FOR UPDATE')) return [[{ id: 'o-delivery', status: 'packed' }]];
         if (String(sql).startsWith('SELECT * FROM orders WHERE id = ?')) {
             return [[{ id: 'o-delivery', status: 'dispatched' }]];
@@ -194,9 +196,14 @@ test('dispatchOrder preserves all delivery details for home shipping', async (t)
         shipping_address: 'Calle 1',
         recipient_name: 'Ana',
         recipient_dni: '123',
+        carrier_id: 'c1',
     }, 'u-1');
 
     assert.equal(result.status, 'dispatched');
+    // Plan integral, etapa 2: the delivery leaves a shipment with its carrier and a first event.
+    const shipment = calls.find((call) => call.sql.includes('INSERT INTO shipments'));
+    assert.deepEqual(shipment.params.slice(1, 5), ['o-delivery', 'c1', 'Andreani', 'TRK-1']);
+    assert.ok(calls.some((call) => call.sql.includes('INSERT INTO shipment_events')));
     const update = calls.find((call) => call.sql.includes('UPDATE orders'));
     assert.deepEqual(update.params, [
         'dispatched', 'delivery', 'TRK-1', '2026-08-25', 'Calle 1', 'Ana', '123', 0, 'o-delivery'
@@ -636,13 +643,13 @@ test('delivery, picking, picking events and summary expose missing-record failur
         if (mode === 'event' && statement.includes('SUM(quantity)')) throw new Error('picking db failure');
         return [[]];
     });
-    await assert.rejects(() => salesService.deliverOrder('missing', {}, 'u'), /Order not found/);
+    await assert.rejects(() => salesService.deliverOrder('missing', {}, 'u'), /Pedido no encontrado/);
     mode = 'pick';
-    await assert.rejects(() => salesService.pickOrderItem('missing', 1, 'u'), /Order item not found/);
+    await assert.rejects(() => salesService.pickOrderItem('missing', 1, 'u'), /Línea de pedido no encontrada/);
     mode = 'event';
     await assert.rejects(() => salesService.recordPickingEvent('o', {}, 'u'), /picking db failure/);
     mode = 'summary';
-    await assert.rejects(() => salesService.getOrderSummary('missing'), /Order not found/);
+    await assert.rejects(() => salesService.getOrderSummary('missing'), /Pedido no encontrado/);
 });
 
 test('_normalizePayments covers empty totals and malformed methods and amounts', () => {
@@ -874,7 +881,7 @@ test('createManualInvoice rejects missing orders, missing items and rolls back',
         return [[]];
     });
     // order_id present but not found: rejected before ever delegating to createInvoice.
-    await assert.rejects(() => salesService.createManualInvoice({ order_id: 'missing', items: [{}] }, 'u'), /Order not found/);
+    await assert.rejects(() => salesService.createManualInvoice({ order_id: 'missing', items: [{}] }, 'u'), /Pedido no encontrado/);
     // No order_id: the itemless standalone-document path still requires items (H4 only
     // ignores client-sent items when an order_id is present and delegation happens).
     await assert.rejects(() => salesService.createManualInvoice({ items: [] }, 'u'), /Invoice must contain items/);

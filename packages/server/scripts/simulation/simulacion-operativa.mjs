@@ -7,15 +7,26 @@
 //   $env:SIM_DB_NAME='wsm_simulacion'; $env:SIM_ADMIN_PASSWORD='Simulacion2026!'; node …/simulacion-operativa.mjs
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import mysql from 'mysql2/promise';
 
 const API = process.env.SIM_API || 'http://localhost:3001';
 // Only the two local databases (development and simulation), never another one.
 const DB_NAME = process.env.SIM_DB_NAME || 'wsm_sports_erp';
-if (!['wsm_sports_erp', 'wsm_simulacion'].includes(DB_NAME)) {
-    throw new Error(`SIM_DB_NAME debe ser wsm_sports_erp o wsm_simulacion (recibido: ${DB_NAME})`);
+if (!['wsm_sports_erp', 'wsm_simulacion', 'wsm_qa'].includes(DB_NAME)) {
+    throw new Error(`SIM_DB_NAME debe ser wsm_sports_erp, wsm_simulacion o wsm_qa (recibido: ${DB_NAME})`);
 }
-const DB = { host: '127.0.0.1', port: 3319, user: 'wsm_user', password: 'wsm_pass_2026', database: DB_NAME };
+// Siempre en esta máquina (127.0.0.1): el puerto y el usuario cambian para la base de QA (run-on-qa.mjs).
+const DB = {
+    host: '127.0.0.1',
+    port: Number(process.env.SIM_DB_PORT || 3319),
+    user: process.env.SIM_DB_USER || 'wsm_user',
+    password: process.env.SIM_DB_PASSWORD || 'wsm_pass_2026',
+    database: DB_NAME,
+};
+// En QA no hay usuario con contraseña: la corrida usa un token de administrador de prueba.
+const BEARER = process.env.SIM_BEARER || '';
 const ADMIN = { email: 'admin@sports.store', password: process.env.SIM_ADMIN_PASSWORD || 'Admin1234!' };
 const RUN = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '');
 const uuid = () => crypto.randomUUID();
@@ -30,7 +41,10 @@ async function call(method, path, body, { expect } = {}) {
     const res = await fetch(`${API}${path}`, {
         method,
         // Same origin the browser sends from the local frontend (the API rejects other origins).
-        headers: { 'content-type': 'application/json', cookie, origin: process.env.SIM_ORIGIN || 'http://localhost:5173' },
+        headers: {
+            'content-type': 'application/json',
+            ...(BEARER ? { authorization: `Bearer ${BEARER}` } : { cookie, origin: process.env.SIM_ORIGIN || 'http://localhost:5173' }),
+        },
         body: body === undefined ? undefined : JSON.stringify(body),
     });
     const setCookie = res.headers.get('set-cookie');
@@ -110,7 +124,7 @@ const LEDGER = { cash: '1.1.01.01', treasury: '1.1.01.02', cards: '1.1.02.03', r
 // ---------- simulación ----------
 async function main() {
     db = await mysql.createConnection(DB);
-    await call('POST', '/api/login', ADMIN);
+    if (!BEARER) await call('POST', '/api/login', ADMIN);
     console.log(`Simulación ${RUN} contra ${API}`);
 
     const ctx = {};
@@ -353,10 +367,26 @@ async function main() {
         await verifyStock('Pedido preparado descuenta físico', ctx.pids);
         const res = await q('SELECT COALESCE(SUM(reserved_quantity),0) r FROM inventory WHERE product_id IN (?)', [ctx.pids]);
         check('Reservas liberadas al preparar', Number(res[0].r), 0);
-        await call('PUT', `/api/orders/${ctx.orderId}/dispatch`, { shipping_method: 'delivery', tracking_number: `TRK-${RUN}`, estimated_delivery: new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 10) });
+        // Plan integral, etapa 2: un envío lleva su transportista.
+        try {
+            await call('PUT', `/api/orders/${ctx.orderId}/dispatch`, { shipping_method: 'delivery', tracking_number: 'X' }, { expect: 400 });
+            check('Despachar un envío sin transportista → 400', true, true);
+        } catch (e) { check('Despachar un envío sin transportista → 400', e.status, 400); }
+        ctx.carrier = await call('POST', '/api/carriers', { name: `Transporte Sim ${RUN}`, tracking_url_template: 'https://seguimiento.example/{code}' });
+        await call('PUT', `/api/orders/${ctx.orderId}/dispatch`, { carrier_id: ctx.carrier.id, city: 'Springfield', province: 'Buenos Aires', postal_code: '1000', shipping_method: 'delivery', tracking_number: `TRK-${RUN}`, estimated_delivery: new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 10) });
         const [d] = await q('SELECT status, tracking_number FROM orders WHERE id = ?', [ctx.orderId]);
         check('Despachado con número de seguimiento', [d.status, d.tracking_number], ['dispatched', `TRK-${RUN}`]);
+        const [shipmentRow] = await q('SELECT id, status, carrier_name, address_line, city FROM shipments WHERE order_id = ?', [ctx.orderId]);
+        check('El despacho crea el envío con transportista y destino', [shipmentRow?.status, shipmentRow?.carrier_name, shipmentRow?.address_line, shipmentRow?.city], ['dispatched', `Transporte Sim ${RUN}`, 'Av. Siempre Viva 742', 'Springfield']);
+        await call('POST', `/api/shipments/${shipmentRow.id}/events`, { status: 'in_transit', description: 'Salió de la planta', location: 'CABA' });
         await call('PUT', `/api/orders/${ctx.orderId}/deliver`, { recipient_name: 'Juan Pérez', recipient_dni: '30111222', delivery_notes: 'Entregado en mano' });
+        const shipment = await call('GET', `/api/shipments/${shipmentRow.id}`);
+        check('El envío termina entregado, con quién recibió y su historial', [shipment.status, shipment.received_by_name, shipment.events.map((e) => e.status), shipment.tracking_url],
+            ['delivered', 'Juan Pérez', ['dispatched', 'in_transit', 'delivered'], `https://seguimiento.example/TRK-${RUN}`]);
+        try {
+            await call('POST', `/api/shipments/${shipmentRow.id}/events`, { status: 'in_transit' }, { expect: 409 });
+            check('Un envío entregado no admite más novedades → 409', true, true);
+        } catch (e) { check('Un envío entregado no admite más novedades → 409', e.status, 409); }
         const [e] = await q('SELECT status FROM orders WHERE id = ?', [ctx.orderId]);
         check('Entregado', e.status, 'delivered');
         await verifyStock('Despacho/entrega no vuelven a descontar', ctx.pids);
@@ -397,7 +427,7 @@ async function main() {
     await step('12. Devolución de cliente: 1 pelota vendible + 1 dañada', async () => {
         const ret = await call('POST', '/api/client-returns', {
             client_id: ctx.client2.id, order_id: ctx.posOrderId, reason: 'Cambio de opinión / falla',
-            items: [{ product_id: ctx.p2.id, quantity: 1, condition_status: 'sellable' }, { product_id: ctx.p2.id, quantity: 1, condition_status: 'damaged' }],
+            items: [{ product_id: ctx.p2.id, quantity: 1, condition_status: 'sellable' }, { product_id: ctx.p2.id, quantity: 1, condition_status: 'loss' }],
         });
         ctx.cliRet = ret;
         await call('POST', `/api/client-returns/${ret.id}/approve`, {});
@@ -442,18 +472,18 @@ async function main() {
         check('Autorizar NC de una factura sin CAE → 409 (no llega a ARCA)', unauth.status, 409);
 
         // ADR-014: el pago en efectivo al proveedor sale de la caja abierta, un solo registro
-        await call('POST', '/api/supplier-payments', { supplier_id: ctx.supplier.id, payments: [{ amount: 10000, payment_method: 'Efectivo' }] });
+        await call('POST', '/api/supplier-payments', { supplier_id: ctx.supplier.id, cash_register_id: ctx.register.id, payments: [{ amount: 10000, payment_method: 'Efectivo' }] });
         ctx.cashExpected -= 10000;
         check('Pago a proveedor en efectivo descuenta de la caja', await shiftExpected(), ctx.cashExpected);
         check('Saldo proveedor tras pago en efectivo', await supplierBalance(), 310300);
-        const tooBig = await call('POST', '/api/supplier-payments', { supplier_id: ctx.supplier.id, payments: [{ amount: 9999999, payment_method: 'Efectivo' }] }).catch((e) => e);
+        const tooBig = await call('POST', '/api/supplier-payments', { supplier_id: ctx.supplier.id, cash_register_id: ctx.register.id, payments: [{ amount: 9999999, payment_method: 'Efectivo' }] }).catch((e) => e);
         check('Pagar en efectivo más de lo que hay en caja → 409', tooBig.status, 409);
         const creditRefund = await call('POST', `/api/cash-shifts/${ctx.shift.id}/payments`, { amount: 10, payment_method: 'credit_account', type: 'refund' }).catch((e) => e);
         check('Reintegro "a cuenta corriente" → 400', creditRefund.status, 400);
 
         // ADR-015: "Caja 2" (tesorería) se alimenta desde la caja y paga proveedores
         const treasury0 = Number((await call('GET', '/api/treasury')).balance);
-        await call('POST', '/api/treasury/transfers', { idempotency_key: uuid(), from: 'drawer', to: 'treasury', amount: 20000, notes: 'Retiro a Caja 2' });
+        await call('POST', '/api/treasury/transfers', { idempotency_key: uuid(), from: 'drawer', to: 'treasury', cash_register_id: ctx.register.id, amount: 20000, notes: 'Retiro a Caja 2' });
         ctx.cashExpected -= 20000;
         check('Retiro de la caja a Caja 2 baja el arqueo', await shiftExpected(), ctx.cashExpected);
         const payKey = uuid();
@@ -711,9 +741,17 @@ async function main() {
         client_balance: ctx.client ? await clientBalance(ctx.client.id) : null,
     };
     fs.writeFileSync(new URL(`./resultado-${RUN}.json`, import.meta.url), JSON.stringify({ summary, results }, null, 2));
+    if (summary.failed_checks.length || summary.failed_steps.length) process.exitCode = 1;
     console.log('\n===== RESUMEN =====');
     console.log(JSON.stringify(summary, null, 2));
     await db.end();
+    // Un control o un paso fallido corta el CI.
+    if (summary.failed_checks.length > 0 || summary.failed_steps.length > 0) process.exitCode = 1;
 }
 
-main().catch(async (err) => { console.error(err); try { await db?.end(); } catch {} process.exit(1); });
+export { main };
+
+// Corrida directa (node …/simulacion-operativa.mjs); run-on-qa.mjs la importa y llama a main().
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+    main().catch(async (err) => { console.error(err); try { await db?.end(); } catch {} process.exit(1); });
+}

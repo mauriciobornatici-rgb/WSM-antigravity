@@ -1,5 +1,28 @@
 # Tarea actual — WSM SportsERP
 
+## Reanudación — 2026-11-17
+
+Rama local del PR 13. El usuario delegó las decisiones de compras y dejó las vinculaciones ARCA y Tiendanube para el final. Ver [criterios de compras](../../docs/execution/CRITERIOS_COMPRAS_NOTAS_PROVEEDOR.md) y [ensayo de restauración](../../docs/execution/STATE.md).
+
+- Ensayo histórico aislado con MySQL 8.0.46 y colación utf8mb4_unicode_ci. Tres contraasientos de ensayo (dos necesitan respaldo documental en producción); valuación simulada con las tres diferencias en cero. Un artículo sin costo. Roundtrip del exportador nuevo: 72 tablas, 1.233 filas y seis triggers iguales.
+- Arranque local y simulación con identificación del proceso, guardas de destino y disponibilidad. Windows PowerShell 5.1: 11 casos. Simulación operativa anterior a 071: 171/171. Preflight QA detectó tres huérfanos y un proveedor discordante en fixtures; salida limpia después de retirarlos.
+- IVA por tasa, aviso en pagos y nota asociada: prueba dirigida MySQL 5/5 antes del bloque de correcciones. El usuario autorizó aplicar 071 solo en wsm_qa; bootstrap completado. En verificación: correcciones internas y reintegros bancarios; registrar resultados finales aquí.
+- Producción queda separada del ensayo: verificar versión y respaldo reciente, costos, documentos y reparaciones previas antes del CHECK de inventario 070. Para homologación aún faltan habilitaciones de prueba.
+
+## Plan integral — 2026-11-29 (propuesto, sin empezar; sin cambios de código)
+
+Objetivos del usuario: devoluciones trazadas (no hace falta seguir cada unidad vendida), envíos trazados con transportista, y una aplicación confiable para ventas, depósito, envíos y contabilidad (la lleva su esposa). Análisis de lectura: no se corrieron gates ni se revisaron en detalle los 46 archivos sin commitear.
+
+**Plan, hallazgos con evidencia y decisiones: [PLAN_INTEGRAL_2026-11-29](../../docs/execution/PLAN_INTEGRAL_2026-11-29.md).** Leelo antes de seguir.
+
+- Etapas: 0 poner a salvo, 1 base de operación, 2 envíos, 3 devoluciones, 4 contabilidad de uso diario, 5 salida a producción, 6 mantenimiento continuo.
+- **Avance 2026-11-29** (detalle en la sección "Avance" del plan y en ADR-030):
+  - Nada queda sin commitear. Ramas subidas y apiladas: PR #13, PR #14 (etapa 0), PR #15 (trabajo del 17/11 con la migración 071) y `feat/envios-y-devoluciones`, que reúne las tres.
+  - Hecho: etapa 0 (salvo 0.3 y el merge), envíos (migración 072, servicio, pantalla "Envíos"), devoluciones (migración 073, permiso `returns.approve`, rechazar y anular, motivo y condición por producto), rol contable y exportaciones.
+  - Migraciones 071 a 073 solo en QA; las bases locales siguen en la 069.
+  - Evidencia: validate 0 (1078 + 122); coverage 96,37/90,28/94,41; `qa:integration` 162/162; RBAC OK; E2E 6/6; simulación 175/175 después de las pruebas de integración.
+- Próxima acción: revisiones independientes (integridad, seguridad, UX, auditoría) sobre envíos y devoluciones; después 2.5 (Tiendanube en el mismo modelo), 3.5 (reintegro con pantalla y cambio) y 1.5 (control diario).
+- Esperando al usuario: merge de los PR; aplicar 071 a 073 en las bases locales para probar en el navegador; hosting (1.1); transportistas (2.8); mover las credenciales de producción (0.3).
 ## Objetivo
 
 Endurecer la app (seguridad, confiabilidad, mantenibilidad, UX) con la capa Claude

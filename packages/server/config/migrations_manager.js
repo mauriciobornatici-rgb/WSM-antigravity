@@ -350,6 +350,22 @@ export const migrationInternals = Object.freeze({
     isAcceptedHistoricalChecksum
 });
 
+/**
+ * Migration files not applied yet, read only (plan integral, 0.5): in production the server does
+ * not migrate when it starts; it refuses to start while this list is not empty.
+ */
+export const listPendingMigrations = async (executor = pool) => {
+    const files = (await fs.readdir(MIGRATIONS_DIR)).filter((file) => file.endsWith('.sql')).sort();
+    let executed = [];
+    try {
+        [executed] = await executor.query('SELECT name FROM _migrations');
+    } catch (error) {
+        // A database never migrated has no _migrations table: everything is pending.
+        if (error?.code !== 'ER_NO_SUCH_TABLE') throw error;
+    }
+    const done = new Set(executed.map((row) => row.name));
+    return files.filter((file) => !done.has(file));
+};
 export const runMigrations = async () => {
     const connection = await pool.getConnection();
     let lockAcquired = false;

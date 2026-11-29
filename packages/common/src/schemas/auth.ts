@@ -6,7 +6,7 @@ export const loginSchema = z.object({
   password: z.string().min(1),
 });
 
-export const userRoleSchema = z.enum(['admin', 'manager', 'cashier', 'warehouse']);
+export const userRoleSchema = z.enum(['admin', 'manager', 'accountant', 'cashier', 'warehouse']);
 export const userStatusSchema = z.enum(['active', 'inactive']);
 
 export const createUserSchema = z.object({

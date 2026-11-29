@@ -25,10 +25,12 @@ import accountingRouter from './routes/accountingRoutes.js';
 import integrationRouter from './routes/integrationRoutes.js';
 import traceabilityRouter from './routes/traceabilityRoutes.js';
 import importRouter from './routes/importRoutes.js';
+import shippingRouter from './routes/shippingRoutes.js';
 import globalErrorHandler from './middleware/errorMiddleware.js';
 import { authenticateToken, authorizePermission } from './middleware/authMiddleware.js';
 import { PERMISSIONS } from '@wsm/common';
 import { validateZod, zodSchemas } from './middleware/validationMiddleware.js';
+import { rateLimitIdentity } from './utils/rateLimitKey.js';
 import * as userController from './controllers/userController.js';
 import tiendaNubeService from './services/tiendanube.service.js';
 import salesService from './services/sales.service.js';
@@ -134,9 +136,12 @@ app.use('/uploads', express.static(path.resolve(__dirname, 'uploads'), {
 
 
 // Rate Limiting
+// A signed-in user counts against its own allowance; anonymous requests, against their IP
+// (every device of the shop shares one public IP: see utils/rateLimitKey.js).
 const limiter = rateLimit({
     windowMs: env.apiRateLimitWindowMs,
-    limit: env.apiRateLimitMax,
+    keyGenerator: (req) => rateLimitIdentity(req, env.jwtSecret).key,
+    limit: (req) => (rateLimitIdentity(req, env.jwtSecret).authenticated ? env.apiUserRateLimitMax : env.apiRateLimitMax),
     standardHeaders: true,
     legacyHeaders: false,
     skip: (req) => req.path === '/health' || req.path === '/live',
@@ -227,6 +232,7 @@ app.use('/api', authenticateToken, warrantiesRouter);
 app.use('/api', authenticateToken, dashboardRouter);
 app.use('/api', authenticateToken, traceabilityRouter);
 app.use('/api', authenticateToken, importRouter);
+app.use('/api', authenticateToken, shippingRouter);
 app.use('/api/accounting', authenticateToken, accountingRouter);
 
 // Serve static client bundle if built (staging/production container)
@@ -248,7 +254,7 @@ app.use(globalErrorHandler);
 const startServer = async () => {
     try {
         await initDatabase();
-        httpServer = app.listen(port, () => {
+        httpServer = app.listen({ port, host: process.env.WSM_LOCAL_BIND_ADDRESS || undefined }, () => {
             console.log(`
 =========================================
 WSM SportsERP Backend Started

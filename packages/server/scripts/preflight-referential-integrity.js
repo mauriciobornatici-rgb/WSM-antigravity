@@ -31,6 +31,9 @@ const relationships = [
     ['purchase_orders', 'supplier_id', 'suppliers', 'id'],
     ['purchase_order_items', 'purchase_order_id', 'purchase_orders', 'id'],
     ['purchase_order_items', 'product_id', 'products', 'id'],
+    ['supplier_credit_notes', 'supplier_id', 'suppliers', 'id'],
+    ['supplier_credit_notes', 'supplier_invoice_id', 'supplier_invoices', 'id'],
+    ['supplier_credit_note_vat_lines', 'supplier_credit_note_id', 'supplier_credit_notes', 'id'],
     ['receptions', 'purchase_order_id', 'purchase_orders', 'id'],
     ['reception_items', 'reception_id', 'receptions', 'id'],
     ['reception_items', 'product_id', 'products', 'id'],
@@ -63,6 +66,16 @@ async function main() {
         console.log(JSON.stringify(result));
         if (count > 0) failures.push(result);
     }
+
+    const [supplierRows] = await pool.query(`
+        SELECT COUNT(*) AS mismatches
+        FROM supplier_credit_notes scn
+        JOIN supplier_invoices si ON si.id = scn.supplier_invoice_id
+        WHERE scn.supplier_id <> si.supplier_id
+    `);
+    const supplierCheck = { check: 'supplier_credit_note_invoice_supplier_mismatch', mismatches: Number(supplierRows[0].mismatches) };
+    console.log(JSON.stringify(supplierCheck));
+    if (supplierCheck.mismatches > 0) failures.push(supplierCheck);
 
     const [duplicatePickingRows] = await pool.query(`
         SELECT order_id, COUNT(*) AS active_sessions

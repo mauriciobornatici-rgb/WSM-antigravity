@@ -3,6 +3,7 @@ import pool from '../config/db.js';
 import auditService from './audit.service.js';
 import { outputVatLines } from '../utils/vatAccounts.js';
 import { ACCOUNTS } from '../utils/paymentAccounts.js';
+import { businessError } from '../utils/businessError.js';
 
 class AccountingService {
     _round(val) {
@@ -689,6 +690,10 @@ class AccountingService {
                 throw error;
             }
             const originalEntry = entries[0];
+
+            if (originalEntry.reference_type === 'supplier_credit_note') {
+                throw businessError(409, { error: 'supplier_credit_note_requires_correction', message: 'Corregí la carga de la nota en Recepciones, Facturas de compra. La corrección actualiza la deuda y genera el contraasiento.' });
+            }
 
             if (originalEntry.reversal_of_entry_id || originalEntry.reference_type === 'reversal') {
                 const error = new Error('Un contra-asiento no puede revertirse nuevamente');

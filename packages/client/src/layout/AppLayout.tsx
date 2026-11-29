@@ -66,6 +66,7 @@ export default function AppLayout() {
     const roleLabels: Record<string, string> = {
         admin: "Administrador",
         manager: "Gerencia",
+        accountant: "Administración contable",
         cashier: "Caja",
         warehouse: "Depósito",
     };
@@ -85,6 +86,7 @@ export default function AppLayout() {
             title: "Depósito y Logística",
             items: [
                 { name: "Picking", href: "/picking", icon: ScanLine, permission: PERMISSIONS.ORDERS_PICK },
+                { name: "Envíos", href: "/shipments", icon: Truck, permission: PERMISSIONS.ORDERS_READ },
                 { name: "Control de stock", href: "/stock-control", icon: ClipboardCheck, permission: PERMISSIONS.INVENTORY_COUNT },
                 { name: "Inventario (WMS)", href: "/inventory", icon: Package, permission: PERMISSIONS.INVENTORY_MANAGE },
                 { name: "Órdenes de compra", href: "/purchase-orders", icon: FileSpreadsheet, permission: PERMISSIONS.PROCUREMENT_MANAGE },

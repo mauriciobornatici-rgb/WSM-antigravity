@@ -49,6 +49,8 @@ export function JournalEntriesTab({
                                             <span className="rounded-full bg-muted px-2 py-1 text-xs font-medium text-muted-foreground">
                                                 {entry.reference_type === "reversal" ? "Contra-asiento" : "Revertido"}
                                             </span>
+                                        ) : entry.reference_type === 'supplier_credit_note' ? (
+                                            <span className="text-xs text-muted-foreground">Corrección desde Facturas de compra</span>
                                         ) : (
                                             <Button variant="outline" size="sm" onClick={() => onReverseEntry(entry.id)}>
                                                 <RotateCcw className="mr-2 h-4 w-4" /> Revertir

@@ -1,10 +1,13 @@
 import pool from '../../config/db.js';
 import auditService from '../../services/audit.service.js';
+import { businessError } from '../../utils/businessError.js';
+import defaultShipments from '../shipping/ShipmentService.js';
 
 export class DeliverOrderUseCase {
     constructor(dependencies = {}) {
         this.pool = dependencies.pool || pool;
         this.auditService = dependencies.auditService || auditService;
+        this.shipments = dependencies.shipments || defaultShipments;
         this.assertOrderTransition = dependencies.assertOrderTransition;
     }
 
@@ -16,7 +19,7 @@ export class DeliverOrderUseCase {
                 'SELECT * FROM orders WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
                 [orderId]
             );
-            if (orders.length === 0) throw new Error('Order not found');
+            if (orders.length === 0) throw businessError(404, { error: 'order_not_found', message: 'Pedido no encontrado.' });
             if (typeof this.assertOrderTransition === 'function') {
                 this.assertOrderTransition(orders[0].status, 'delivered');
             }
@@ -30,6 +33,9 @@ export class DeliverOrderUseCase {
                     delivered_at = NOW()
                 WHERE id = ?
             `, [data.recipient_name || null, data.recipient_dni || null, data.delivery_notes || null, orderId]);
+
+            // The shipment on its way ends here, with who received it.
+            await this.shipments.markDelivered(connection, { orderId, data, userId });
 
             await this.auditService.log({
                 user_id: userId,

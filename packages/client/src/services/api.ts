@@ -67,7 +67,7 @@ import type {
     CustomerCheck,
     OutgoingCheck
 } from "@/types/api";
-import type { ImportEntity, ImportResponse } from "@wsm/common";
+import type { ImportEntity, ImportResponse, PurchaseVatLine, SupplierCreditNoteBasis } from "@wsm/common";
 import { httpClient, isApiError } from "./httpClient";
 
 type GenericRecord = Record<string, unknown>;
@@ -233,6 +233,7 @@ export type SupplierInvoiceResponse = {
     credit_expected_amount?: number | string;
     credit_applied_amount?: number | string;
     credit_notes_total?: number | string;
+    credit_note_count?: number | string;
 };
 
 // ADR-029: nota de crédito de un proveedor contra una factura que cobró unidades de más.
@@ -253,6 +254,10 @@ export type SupplierCreditNoteRecord = {
     applied_amount: number | string;
     notes?: string | null;
     created_at?: string;
+    corrected_at?: string | null;
+    corrected_by?: string | null;
+    correction_reason?: string | null;
+    correction_entry_id?: string | null;
 };
 
 export type SupplierCreditNoteCreateInput = {
@@ -262,6 +267,7 @@ export type SupplierCreditNoteCreateInput = {
     net_amount: number;
     vat_amount: number;
     vat_rate?: number;
+    vat_lines?: PurchaseVatLine[];
     other_taxes?: number;
     total_amount: number;
     notes?: string;
@@ -463,11 +469,15 @@ type ClientReturnCreateInput = {
     reason?: string;
     /** Bonificar el envío cobrado (solo tiene efecto si la devolución tiene pedido). */
     refund_shipping?: boolean;
+    /** Cómo volvió: al mostrador o por envío. */
+    channel?: "counter" | "shipment";
     items?: Array<{
         product_id: string;
         quantity: number;
         condition_status?: string;
         unit_price?: number;
+        reason_code?: string;
+        item_condition?: string;
     }>;
 };
 
@@ -699,6 +709,13 @@ export const api = {
             shipping_address?: string;
             recipient_name?: string;
             recipient_dni?: string;
+            // Plan integral, etapa 2: un envío lleva transportista y destino.
+            carrier_id?: string;
+            recipient_phone?: string;
+            city?: string;
+            province?: string;
+            postal_code?: string;
+            packages?: number;
         }
     ) => httpClient.put<Order>(`/api/orders/${id}/dispatch`, data),
 
@@ -810,6 +827,13 @@ export const api = {
 
     createClientReturn: (data: ClientReturnCreateInput) =>
         httpClient.post<{ id: string } & GenericRecord>("/api/client-returns", data),
+
+    // Rechazar o anular una devolución pendiente (no mueve stock ni dinero); pide el motivo.
+    rejectClientReturn: (id: string, reason: string) =>
+        httpClient.post<{ success: boolean }>(`/api/client-returns/${id}/reject`, { reason }),
+
+    cancelClientReturn: (id: string, reason: string) =>
+        httpClient.post<{ success: boolean }>(`/api/client-returns/${id}/cancel`, { reason }),
 
     approveClientReturn: (id: string) =>
         httpClient.post<{ success: boolean; message?: string }>(`/api/client-returns/${id}/approve`),
@@ -1040,6 +1064,9 @@ export const api = {
     getSupplierInvoices: (filters?: { supplier_id?: string; status?: string }) =>
         httpClient.get<SupplierInvoiceResponse[]>(withQuery("/api/supplier-invoices", filters)),
 
+    getSupplierCreditNoteBasis: (invoiceId: string) =>
+        httpClient.get<SupplierCreditNoteBasis>(`/api/supplier-invoices/${encodeURIComponent(invoiceId)}/credit-note-basis`),
+
     createSupplierInvoice: (data: {
         invoice_number: string;
         invoice_type: "A" | "B" | "C" | "M";
@@ -1068,6 +1095,9 @@ export const api = {
 
     createSupplierCreditNote: (data: SupplierCreditNoteCreateInput) =>
         httpClient.post<SupplierCreditNoteCreateResult>("/api/supplier-credit-notes", data),
+
+    correctSupplierCreditNote: (id: string, reason: string) =>
+        httpClient.post<{ id: string; already_corrected: boolean; correction_entry_id: string }>(`/api/supplier-credit-notes/${encodeURIComponent(id)}/correct`, { reason }),
 
     // ==================== PURCHASE ORDERS ====================
     getPurchaseOrders: (filters?: { supplier_id?: string; status?: string }) =>

@@ -1,5 +1,5 @@
 import mysql from 'mysql2/promise';
-import { getEnvConfig, isLocalDatabaseHost } from './env.js';
+import { assertSafeDatabaseTarget, getEnvConfig, isLocalDatabaseHost } from './env.js';
 
 const env = getEnvConfig();
 
@@ -44,6 +44,18 @@ export const closePool = async () => {
 
 const CONNECTING_METHODS = new Set(['query', 'execute', 'getConnection']);
 
+// Every use of the pool passes the same check the server runs at start-up (plan integral, 0.2):
+// a script that imports the pool directly (migrations, seeds, password reset) cannot reach a
+// remote database from a development environment unless ALLOW_REMOTE_DB=true says so.
+export function assertPoolTargetIsSafe(environment = process.env, config = env) {
+    assertTestDatabaseIsLocal(environment);
+    assertSafeDatabaseTarget({
+        isDevelopment: config.isDevelopment,
+        allowRemoteDb: config.allowRemoteDb,
+        dbHost: environment.DB_HOST || 'localhost',
+    });
+}
+
 const poolProxy = new Proxy({}, {
     get: (target, prop) => {
         if (prop in target) {
@@ -54,7 +66,7 @@ const poolProxy = new Proxy({}, {
             const bound = p[prop].bind(p);
             // Checked when used, not when read: tests read pool.query to put it back after a mock.
             return CONNECTING_METHODS.has(prop)
-                ? (...args) => { assertTestDatabaseIsLocal(); return bound(...args); }
+                ? (...args) => { assertPoolTargetIsSafe(); return bound(...args); }
                 : bound;
         }
         return p[prop];

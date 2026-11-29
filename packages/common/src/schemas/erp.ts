@@ -36,6 +36,47 @@ export const orderDispatchSchema = z.object({
   shipping_address: z.string().nullable().optional(),
   recipient_name: z.string().nullable().optional(),
   recipient_dni: z.string().nullable().optional(),
+  // Plan integral, etapa 2: a delivery says who carries it and where it goes.
+  carrier_id: optionalUuidSchema,
+  recipient_phone: z.string().max(60).nullable().optional(),
+  city: z.string().max(120).nullable().optional(),
+  province: z.string().max(120).nullable().optional(),
+  postal_code: z.string().max(20).nullable().optional(),
+  packages: z.coerce.number().int().min(1).max(999).optional(),
+  notes: z.string().max(1000).nullable().optional(),
+});
+
+export const carrierSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  // Where the carrier shows a shipment: {code} is replaced by the tracking code.
+  tracking_url_template: z.preprocess(
+    (value) => (value === '' ? null : value),
+    z.string().trim().url().max(500).refine((value) => value.includes('{code}'), {
+      message: 'La dirección de seguimiento tiene que incluir {code}',
+    }).nullable().optional()
+  ),
+  phone: z.string().max(60).nullable().optional(),
+  notes: z.string().max(500).nullable().optional(),
+  active: z.boolean().optional(),
+});
+
+export const shipmentFiltersSchema = z.object({
+  status: z.enum(['open', 'overdue', 'dispatched', 'in_transit', 'at_branch', 'out_for_delivery', 'delivery_failed',
+    'delayed', 'returned_to_sender', 'lost', 'delivered']).optional(),
+  carrier_id: optionalUuidSchema,
+  order_id: optionalUuidSchema,
+  direction: z.enum(['outbound', 'inbound']).optional(),
+  page: z.coerce.number().int().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(500).optional(),
+});
+
+// News of a shipment on its way. The delivery itself is recorded on the order (who received it).
+export const shipmentEventSchema = z.object({
+  status: z.enum(['in_transit', 'at_branch', 'out_for_delivery', 'delivery_failed', 'delayed', 'returned_to_sender', 'lost']),
+  description: z.string().trim().max(500).nullable().optional(),
+  location: z.string().trim().max(200).nullable().optional(),
+  occurred_at: z.string().datetime().nullable().optional(),
+  estimated_delivery: z.string().nullable().optional(),
 });
 
 export const orderDeliverSchema = z.object({
@@ -173,6 +214,17 @@ export const supplierPaymentFiltersSchema = z.object({
   supplier_id: optionalUuidSchema,
 });
 
+export const supplierBankRefundFiltersSchema = z.object({ supplier_id: uuidSchema });
+export const supplierBankRefundCreateSchema = z.object({
+  supplier_id: uuidSchema,
+  idempotency_key: uuidSchema,
+  amount: z.number().positive().max(MAX_DOCUMENT_AMOUNT).multipleOf(0.01),
+  currency: z.string().regex(/^[A-Z]{3}$/),
+  bank_reference: z.string().trim().min(1).max(100),
+  credited_on: z.iso.date(),
+}).strict();
+export type SupplierBankRefundInput = z.infer<typeof supplierBankRefundCreateSchema>;
+
 export const supplierPaymentCreateSchema = z.object({
   // One key per payment attempt: a retry returns the payment already registered (ADR-015).
   idempotency_key: uuidSchema.optional(),
@@ -242,13 +294,17 @@ export const supplierInvoiceCreateSchema = z.object({
   expect_credit_note: z.boolean().optional(),
 });
 
-const purchaseVatRateSchema = z.coerce.number().refine((rate) => [0, 2.5, 5, 10.5, 21, 27].includes(rate), {
+const purchaseVatRateSchema = z.union([z.number(), z.string().trim().min(1)]).pipe(z.coerce.number()).refine((rate) => [0, 2.5, 5, 10.5, 21, 27].includes(rate), {
   message: 'Alícuota no válida (0, 2,5, 5, 10,5, 21 o 27 %)',
 });
 
 export const supplierCreditNoteFiltersSchema = z.object({
   supplier_id: optionalUuidSchema,
   supplier_invoice_id: optionalUuidSchema,
+});
+
+export const supplierCreditNoteCorrectionSchema = z.object({
+  reason: z.string().trim().min(1, 'Indicá el motivo de la corrección').max(500),
 });
 
 // ADR-029: the supplier's credit note for units its invoice charged of more. It carries the
@@ -650,7 +706,14 @@ export const clientReturnsFiltersSchema = z.object({
   status: z.enum(['pending', 'approved', 'rejected', 'cancelled']).optional(),
 });
 
+// Rejecting or annulling a return says why.
+export const clientReturnDecisionSchema = z.object({
+  reason: z.string().trim().min(3).max(500),
+});
+
 export const clientReturnCreateSchema = z.object({
+  // How it came back: at the shop counter, or sent by the customer.
+  channel: z.enum(['counter', 'shipment']).optional(),
   client_id: optionalUuidSchema,
   customer_name: z.string().nullable().optional(),
   order_id: optionalUuidSchema,
@@ -659,10 +722,12 @@ export const clientReturnCreateSchema = z.object({
     z.object({
       product_id: uuidSchema,
       quantity: z.coerce.number().int().min(1),
-      condition_status: z.enum([
-        'sellable', 'damaged', 'used', 'open_box', 'other',
-        'loss', 'supplier_rma', 'rejected'
-      ]).optional(),
+      // Where the unit goes: back to stock, to the supplier, written off, or not taken back.
+      // (Other values used to be accepted and silently booked as a loss.)
+      condition_status: z.enum(['sellable', 'loss', 'supplier_rma', 'rejected']).optional(),
+      // Why this product came back, and the state it came back in.
+      reason_code: z.enum(['size', 'defect', 'wrong_item', 'regret', 'other']).optional(),
+      item_condition: z.enum(['new', 'used', 'damaged']).optional(),
       unit_price: z.coerce.number().min(0).optional(),
     })
   ).min(1).optional(),

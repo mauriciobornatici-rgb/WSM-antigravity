@@ -185,7 +185,13 @@ test('getReturns, getReturnsAnalytics and createReturn delegate to the service',
 
     const c = await runHandler(controller.createReturn, { body: { order_id: 'o1' } });
     assert.deepEqual(c.body, { id: 'r2' });
-    assert.deepEqual(create[0], [{ order_id: 'o1' }]);
+    // Who registers it goes with the return; a cashier cannot take one back without its sale.
+    assert.deepEqual(create[0], [{ order_id: 'o1' }, { userId: null, ipAddress: '127.0.0.1', canReturnWithoutSale: false }]);
+
+    const closed = stub(t, returnsService, 'closeReturn', () => ({ success: true }));
+    await runHandler(controller.rejectReturn, { params: { id: 'r1' }, body: { reason: 'No corresponde' }, user: { id: 'u1', role: 'manager' } });
+    await runHandler(controller.cancelReturn, { params: { id: 'r1' }, body: { reason: 'Cargada por error' }, user: { id: 'u1', role: 'manager' } });
+    assert.deepEqual(closed.map((call) => call.slice(0, 4)), [['r1', 'rejected', 'No corresponde', 'u1'], ['r1', 'cancelled', 'Cargada por error', 'u1']]);
 });
 
 test('approveReturn returns merged result with credit note message', async (t) => {

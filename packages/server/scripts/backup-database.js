@@ -19,31 +19,27 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import mysql from 'mysql2/promise';
-import dotenv from 'dotenv';
-import { getEnvConfig } from '../config/env.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const repositoryRoot = path.resolve(__dirname, '../../..');
 
-const rootEnvPath = path.join(repositoryRoot, '.env');
-dotenv.config({ path: rootEnvPath });
-
-function parseArgs() {
-    const args = process.argv.slice(2);
+export function parseArgs(args) {
     const options = {
         gzip: false,
         outputDir: path.join(repositoryRoot, 'backups'),
         restoreFile: null
     };
 
-    for (const arg of args) {
+    for (let i = 0; i < args.length; i++) {
+        const arg = args[i];
         if (arg === '--gzip') {
             options.gzip = true;
-        } else if (arg.startsWith('--output=')) {
-            options.outputDir = path.resolve(arg.split('=')[1]);
-        } else if (arg.startsWith('--restore=')) {
-            options.restoreFile = path.resolve(arg.split('=')[1]);
+        } else if (arg === '--restore' || arg.startsWith('--restore=') || arg === '--output' || arg.startsWith('--output=')) {
+            const value = arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : args[++i];
+            if (!value || value.startsWith('--')) throw new Error(`Missing path for ${arg}`);
+            if (arg.startsWith('--restore')) options.restoreFile = path.resolve(value);
+            else options.outputDir = path.resolve(value);
         } else if (arg === '--help' || arg === '-h') {
             console.log(`
 WSM SportsERP — Database Backup & Restore Tool
@@ -54,8 +50,8 @@ Usage:
   node scripts/backup-database.js --restore=<file>    Restore database from dump
   --output=<dir>                                      Set output directory (default: backups/)
 `);
-            process.exit(0);
-        }
+            return null;
+        } else throw new Error(`Unknown argument: ${arg}`);
     }
 
     return options;
@@ -71,172 +67,213 @@ function escapeSqlValue(val) {
     return mysql.escape(String(val));
 }
 
-async function runBackup(options) {
+async function connectDatabase({ restore = false } = {}) {
+    const { getEnvConfig } = await import('../config/env.js');
     const env = getEnvConfig();
-    console.log('================================================================');
-    console.log('WSM SportsERP — Database Backup');
-    console.log('================================================================');
-    console.log(`- Host:     ${process.env.DB_HOST || 'localhost'}:${env.dbPort}`);
-    console.log(`- Database: ${process.env.DB_NAME || 'sports_erp'}`);
-    console.log(`- Output:   ${options.outputDir}`);
-
-    fs.mkdirSync(options.outputDir, { recursive: true });
-
-    const connection = await mysql.createConnection({
+    return mysql.createConnection({
         host: process.env.DB_HOST || 'localhost',
         port: env.dbPort,
         user: process.env.DB_USER || 'root',
         password: process.env.DB_PASSWORD || '',
         database: process.env.DB_NAME || 'sports_erp',
-        ...(env.dbSsl ? { ssl: { rejectUnauthorized: env.dbSslRejectUnauthorized } } : {})
+        multipleStatements: restore,
+        dateStrings: true,
+        supportBigNumbers: true,
+        bigNumberStrings: true,
+        jsonStrings: true,
+        ...(env.dbSsl ? { ssl: { rejectUnauthorized: env.dbSslRejectUnauthorized } } : {}),
     });
+}
 
-    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const baseFilename = `wsm_backup_${process.env.DB_NAME || 'db'}_${timestamp}`;
-    const sqlFilePath = path.join(options.outputDir, `${baseFilename}.sql`);
-    const writeStream = fs.createWriteStream(sqlFilePath, { encoding: 'utf8' });
+const quoteIdentifier = (identifier) => mysql.escapeId(identifier, true);
+const sha256 = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
+const dumpHeader = '-- WSM SportsERP — Database Backup Dump v2';
 
-    try {
-        const startedAt = Date.now();
+async function dumpTables(connection, file) {
+    const [tables] = await connection.query(
+        `SELECT TABLE_NAME AS name, ENGINE AS engine FROM information_schema.TABLES
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME`
+    );
+    let total = 0;
+    for (const { name, engine } of tables) {
+        if (engine !== 'InnoDB') throw new Error(`Cannot take an InnoDB snapshot of ${name} (${engine})`);
+        const table = quoteIdentifier(name);
+        const [[definition]] = await connection.query(`SHOW CREATE TABLE ${table}`);
+        await file.writeFile(`DROP TABLE IF EXISTS ${table};\n${definition['Create Table']};\n\n`);
 
-        writeStream.write(`-- ==============================================================================\n`);
-        writeStream.write(`-- WSM SportsERP — Database Backup Dump\n`);
-        writeStream.write(`-- Generated: ${new Date().toISOString()}\n`);
-        writeStream.write(`-- Database:  ${process.env.DB_NAME}\n`);
-        writeStream.write(`-- ==============================================================================\n\n`);
-        writeStream.write(`SET FOREIGN_KEY_CHECKS = 0;\n`);
-        writeStream.write(`SET NAMES utf8mb4;\n`);
-        writeStream.write(`SET SQL_MODE = 'NO_AUTO_VALUE_ON_ZERO';\n\n`);
-
-        const [tables] = await connection.query(`SHOW FULL TABLES WHERE Table_type = 'BASE TABLE'`);
-        const tableNames = tables.map((r) => Object.values(r)[0]);
-
-        console.log(`[INFO] Exporting ${tableNames.length} tables...`);
-        let totalRows = 0;
-
-        for (const tableName of tableNames) {
-            const [[createRow]] = await connection.query(`SHOW CREATE TABLE \`${tableName}\``);
-            const createSql = createRow['Create Table'];
-
-            writeStream.write(`-- ------------------------------------------------------------------------------\n`);
-            writeStream.write(`-- Structure & Data for table \`${tableName}\`\n`);
-            writeStream.write(`-- ------------------------------------------------------------------------------\n`);
-            writeStream.write(`DROP TABLE IF EXISTS \`${tableName}\`;\n`);
-            writeStream.write(`${createSql};\n\n`);
-
-            const [rows] = await connection.query(`SELECT * FROM \`${tableName}\``);
-            if (rows.length > 0) {
-                totalRows += rows.length;
-                const columns = Object.keys(rows[0]).map((col) => `\`${col}\``).join(', ');
-
-                const BATCH_SIZE = 250;
-                for (let i = 0; i < rows.length; i += BATCH_SIZE) {
-                    const batch = rows.slice(i, i + BATCH_SIZE);
-                    const valuesList = batch.map((row) => {
-                        const values = Object.values(row).map(escapeSqlValue).join(', ');
-                        return `(${values})`;
-                    }).join(',\n');
-
-                    writeStream.write(`INSERT INTO \`${tableName}\` (${columns}) VALUES\n${valuesList};\n\n`);
-                }
-            }
+        // DEFAULT_GENERATED (e.g. CURRENT_TIMESTAMP) is writable. VIRTUAL/STORED expressions are not.
+        const [columns] = await connection.query(
+            `SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COALESCE(GENERATION_EXPRESSION, '') = ''
+             ORDER BY ORDINAL_POSITION`, [name]
+        );
+        if (!columns.length) throw new Error(`No writable columns found for ${name}`);
+        const names = columns.map((column) => column.name);
+        const projection = names.map(quoteIdentifier).join(', ');
+        const [rows] = await connection.query(`SELECT ${projection} FROM ${table}`);
+        total += rows.length;
+        for (let i = 0; i < rows.length; i += 250) {
+            const tuples = rows.slice(i, i + 250).map((row) =>
+                `(${names.map((column) => escapeSqlValue(row[column])).join(', ')})`
+            );
+            await file.writeFile(`INSERT INTO ${table} (${projection}) VALUES\n${tuples.join(',\n')};\n\n`);
         }
+    }
+    return { totalRows: total, hasMigrations: tables.some(({ name }) => name === '_migrations') };
+}
 
-        writeStream.write(`SET FOREIGN_KEY_CHECKS = 1;\n`);
-        writeStream.write(`-- Dump completed at: ${new Date().toISOString()}\n`);
-        await new Promise((resolve) => writeStream.end(resolve));
-
-        const durationSec = ((Date.now() - startedAt) / 1000).toFixed(2);
-        const stats = fs.statSync(sqlFilePath);
-        console.log(`[SUCCESS] SQL Dump created: ${path.basename(sqlFilePath)} (${(stats.size / 1024).toFixed(1)} KB, ${totalRows} rows in ${durationSec}s)`);
-
-        // Compute SHA-256 Checksum
-        const fileBuffer = fs.readFileSync(sqlFilePath);
-        const hash = crypto.createHash('sha256').update(fileBuffer).digest('hex');
-        fs.writeFileSync(`${sqlFilePath}.sha256`, `${hash}  ${path.basename(sqlFilePath)}\n`);
-        console.log(`- SHA-256: ${hash}`);
-
-        // Gzip compression if requested
-        if (options.gzip) {
-            const gzPath = `${sqlFilePath}.gz`;
-            const gzipped = zlib.gzipSync(fileBuffer);
-            fs.writeFileSync(gzPath, gzipped);
-            const gzStats = fs.statSync(gzPath);
-            console.log(`- Compressed: ${path.basename(gzPath)} (${(gzStats.size / 1024).toFixed(1)} KB)`);
+async function dumpTriggers(connection, file, hasMigrations) {
+    // Install after all data has been loaded: restoring rows must not fire business triggers.
+    const [triggers] = await connection.query(
+        `SELECT TRIGGER_NAME AS name FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE()
+         ORDER BY EVENT_OBJECT_TABLE, ACTION_TIMING, EVENT_MANIPULATION, ACTION_ORDER`
+    );
+    if (hasMigrations) {
+        const [applied] = await connection.query('SELECT 1 FROM _migrations WHERE name = ? LIMIT 1', ['029_enforce_immutable_ledgers.sql']);
+        if (applied.length) {
+            const visible = new Set(triggers.map(({ name }) => name));
+            const required = ['journal_entries', 'journal_entry_lines', 'audit_logs'].flatMap((table) =>
+                ['update', 'delete'].map((event) => `trg_${table}_no_${event}`)
+            );
+            const missing = required.filter((name) => !visible.has(name));
+            if (missing.length) throw new Error(`Migration 029 is recorded but its triggers are missing or not visible (check TRIGGER privilege): ${missing.join(', ')}`);
         }
-
-        console.log('================================================================');
-    } finally {
-        await connection.end();
+    }
+    for (const { name } of triggers) {
+        const [[definition]] = await connection.query(`SHOW CREATE TRIGGER ${quoteIdentifier(name)}`);
+        const statement = definition['SQL Original Statement'];
+        if (!statement) throw new Error(`Missing definition for trigger ${name}`);
+        // mysql's command-line client also accepts the dump, including BEGIN/END bodies with semicolons.
+        let n = 0;
+        while (statement.includes(`//WSM${n}//`)) n++;
+        const delimiter = `//WSM${n}//`;
+        await file.writeFile(
+            `SET SESSION sql_mode = ${mysql.escape(definition.sql_mode)};\n` +
+            `SET SESSION collation_connection = ${mysql.escape(definition.collation_connection)};\nDELIMITER ${delimiter}\n` +
+            `${statement}\n${delimiter}\nDELIMITER ;\n\n`
+        );
     }
 }
 
-async function runRestore(filePath) {
-    const env = getEnvConfig();
-    console.log('================================================================');
-    console.log('WSM SportsERP — Database Restore');
-    console.log('================================================================');
-    console.log(`- Target DB: ${process.env.DB_NAME || 'sports_erp'}`);
-    console.log(`- Dump file: ${filePath}`);
-
-    if (!fs.existsSync(filePath)) {
-        throw new Error(`Dump file does not exist: ${filePath}`);
-    }
-
-    let sqlContent = '';
-    if (filePath.endsWith('.gz')) {
-        const compressed = fs.readFileSync(filePath);
-        sqlContent = zlib.gunzipSync(compressed).toString('utf8');
-    } else {
-        sqlContent = fs.readFileSync(filePath, 'utf8');
-    }
-
-    const shaFile = `${filePath.replace(/\.gz$/, '')}.sha256`;
-    if (fs.existsSync(shaFile)) {
-        const expectedHash = fs.readFileSync(shaFile, 'utf8').split(' ')[0].trim();
-        const uncompressedBuffer = filePath.endsWith('.gz') ? zlib.gunzipSync(fs.readFileSync(filePath)) : fs.readFileSync(filePath);
-        const actualHash = crypto.createHash('sha256').update(uncompressedBuffer).digest('hex');
-        if (actualHash === expectedHash) {
-            console.log(`[INFO] Checksum verified: SHA-256 matches expected.`);
-        } else {
-            console.warn(`[WARNING] Checksum mismatch! Expected ${expectedHash}, got ${actualHash}`);
-        }
-    }
-
-    const connection = await mysql.createConnection({
-        host: process.env.DB_HOST || 'localhost',
-        port: env.dbPort,
-        user: process.env.DB_USER || 'root',
-        password: process.env.DB_PASSWORD || '',
-        database: process.env.DB_NAME || 'sports_erp',
-        multipleStatements: true,
-        ...(env.dbSsl ? { ssl: { rejectUnauthorized: env.dbSslRejectUnauthorized } } : {})
-    });
-
+export async function runBackup(options, connect = connectDatabase) {
+    await fs.promises.mkdir(options.outputDir, { recursive: true });
+    const connection = await connect();
+    const staged = [];
+    let file;
     try {
-        console.log('[INFO] Executing restore SQL script...');
-        const startedAt = Date.now();
-        await connection.query(sqlContent);
-        const durationSec = ((Date.now() - startedAt) / 1000).toFixed(2);
-        console.log(`[SUCCESS] Database restore completed successfully in ${durationSec}s.`);
-        console.log('================================================================');
+        const [[{ name, collation }]] = await connection.query('SELECT DATABASE() AS name, @@collation_database AS collation');
+        if (!name || !/^[a-z0-9_]+$/i.test(collation || '')) throw new Error('Cannot determine source schema and default collation');
+        const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+        const filename = `wsm_backup_${name}_${timestamp}_${crypto.randomUUID().slice(0, 8)}.sql`;
+        const sqlPath = path.join(options.outputDir, filename);
+        const temporary = `${sqlPath}.partial`;
+        file = await fs.promises.open(temporary, 'wx');
+        staged.push(temporary);
+        await file.writeFile(
+            `${dumpHeader}\n-- Schema collation: ${collation}\n-- Database: ${name}\n-- Generated: ${new Date().toISOString()}\n\n` +
+            "SET FOREIGN_KEY_CHECKS = 0;\nSET NAMES utf8mb4;\nSET SQL_MODE = 'NO_AUTO_VALUE_ON_ZERO';\nSET time_zone = '+00:00';\n\n"
+        );
+        await connection.query("SET SESSION time_zone = '+00:00'");
+        await connection.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        await connection.query('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
+        let totalRows;
+        try {
+            const tables = await dumpTables(connection, file);
+            totalRows = tables.totalRows;
+            await dumpTriggers(connection, file, tables.hasMigrations);
+            await connection.commit();
+        } catch (error) {
+            await connection.rollback();
+            throw error;
+        }
+        await file.writeFile('SET FOREIGN_KEY_CHECKS = 1;\n');
+        await file.close();
+        file = null;
+
+        const bytes = await fs.promises.readFile(temporary);
+        const hash = sha256(bytes);
+        const checksum = `${sqlPath}.sha256`;
+        staged.push(`${checksum}.partial`);
+        await fs.promises.writeFile(`${checksum}.partial`, `${hash}  ${filename}\n`, { flag: 'wx' });
+        if (options.gzip) {
+            const compressed = `${sqlPath}.gz`;
+            staged.push(`${compressed}.partial`);
+            await fs.promises.writeFile(`${compressed}.partial`, zlib.gzipSync(bytes), { flag: 'wx' });
+        }
+        // Publish the uncompressed SQL last, when the complete dump and its checksum are available.
+        for (const temporaryPath of [...staged.slice(1), temporary]) {
+            await fs.promises.rename(temporaryPath, temporaryPath.slice(0, -'.partial'.length));
+        }
+        console.log(`[SUCCESS] SQL dump created: ${sqlPath} (${totalRows} rows, SHA-256 ${hash})`);
+        return sqlPath;
     } finally {
-        await connection.end();
+        try {
+            if (file) await file.close();
+            for (const temporaryPath of staged) await fs.promises.rm(temporaryPath, { force: true });
+        } finally { await connection.end(); }
     }
+}
+
+// DELIMITER belongs to the mysql CLI. Send each trigger on its own, with the exact SQL from
+// SHOW CREATE; appending a separator here would become part of its stored definition.
+function* driverStatements(content) {
+    const blocks = /^DELIMITER (\/\/WSM\d+\/\/)\r?\n([\s\S]*?)\r?\n\1\r?\nDELIMITER ;(?:\r?\n|$)/gm;
+    let position = 0;
+    for (const block of content.matchAll(blocks)) {
+        const before = content.slice(position, block.index);
+        if (before.trim()) yield before;
+        yield block[2];
+        position = block.index + block[0].length;
+    }
+    const after = content.slice(position);
+    if (after.trim()) yield after;
+}
+
+export async function runRestore(filePath, connect = connectDatabase) {
+    const input = await fs.promises.readFile(filePath);
+    const bytes = filePath.endsWith('.gz') ? zlib.gunzipSync(input) : input;
+    // The sidecar covers the uncompressed SQL for both .sql and .sql.gz.
+    const checksum = `${filePath.replace(/\.gz$/, '')}.sha256`;
+    let expected;
+    try {
+        expected = await fs.promises.readFile(checksum, 'utf8');
+    } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+    }
+    if (expected !== undefined) {
+        const digest = expected.trim().split(/\s+/)[0];
+        if (!/^[a-f0-9]{64}$/i.test(digest) || sha256(bytes) !== digest.toLowerCase()) {
+            throw new Error(`SHA-256 checksum mismatch: ${path.basename(filePath)}`);
+        }
+        console.log('[INFO] SHA-256 verified.');
+    }
+    const sql = bytes.toString('utf8');
+    let collation;
+    if (sql.startsWith(dumpHeader)) {
+        collation = /^-- Schema collation: ([a-z0-9_]+)\r?$/i.exec(sql.split('\n', 2)[1] || '')?.[1];
+        if (!collation) throw new Error('Missing schema collation in WSM v2 dump');
+    }
+    const connection = await connect({ restore: true });
+    try {
+        if (collation) {
+            const [[target]] = await connection.query('SELECT @@collation_database AS collation');
+            if (target.collation !== collation) throw new Error(`Schema collation mismatch: dump ${collation}, target ${target.collation}`);
+        }
+        for (const statement of driverStatements(sql)) await connection.query(statement);
+        console.log(`[SUCCESS] Database restored from ${filePath}.`);
+    } finally { await connection.end(); }
 }
 
 async function main() {
-    const options = parseArgs();
-    try {
-        if (options.restoreFile) {
-            await runRestore(options.restoreFile);
-        } else {
-            await runBackup(options);
-        }
-    } catch (err) {
-        console.error('\n[FATAL ERROR] Backup/Restore operation failed:', err.message);
-        process.exit(1);
-    }
+    const options = parseArgs(process.argv.slice(2));
+    if (!options) return;
+    if (options.restoreFile) await runRestore(options.restoreFile);
+    else await runBackup(options);
 }
 
-main();
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+    main().catch((error) => {
+        console.error('[FATAL ERROR] Backup/restore failed:', error.message);
+        process.exitCode = 1;
+    });
+}

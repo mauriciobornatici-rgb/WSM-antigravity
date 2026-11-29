@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 
 import { closePool, pool, seedProduct } from './helpers/qaDb.js';
+import { getSupplierCreditNoteBasis } from '../domains/procurement/supplierCreditNoteBasis.js';
 
 // ADR-029: an invoice that charges more units than its delivery notes have left puts them in
 // "Notas de crédito a recibir" (1.1.06.01), and the supplier's credit note settles it.
@@ -49,6 +50,35 @@ async function services() {
 }
 
 const number = (prefix) => `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
+
+test('two mixed partial notes share the original VAT of each rate and leave only the invoiced debt payable', async () => {
+    const { invoices, notes } = await services();
+    const supplierId = await seedSupplier();
+    const first = await receiveWithoutOrder(supplierId, await seedProduct({ cost: 50 }), 1, 50);
+    const second = await receiveWithoutOrder(supplierId, await seedProduct({ cost: 100 }), 1, 100);
+    const line = (vat_rate, net_amount, vat_amount) => ({ vat_rate, net_amount, vat_amount });
+    const invoice = await invoices.createSupplierInvoice({
+        invoice_number: number('A'), invoice_type: 'A', supplier_id: supplierId, issue_date: '2026-10-21',
+        reception_ids: [first.receptionId, second.receptionId], expect_credit_note: true,
+        items: [{ reception_item_id: first.lineId, quantity: 2, unit_cost: 50 }, { reception_item_id: second.lineId, quantity: 3, unit_cost: 100 }],
+        vat_lines: [line(21, 100, 21), line(10.5, 300, 31.5)], net_amount: 400, vat_amount: 52.5, total_amount: 452.5,
+    }, null);
+    const credit = (lines) => notes.createCreditNote({ supplier_invoice_id: invoice.id, credit_note_number: number('NCA'), issue_date: '2026-10-22', vat_lines: lines }, null);
+    const initial = await getSupplierCreditNoteBasis(invoice.id);
+    assert.equal(initial.rate_limits_known, true);
+    assert.deepEqual(initial.invoice_lines, [line(21, 100, 21), line(10.5, 300, 31.5)]);
+    assert.equal(initial.pending_amount, 250);
+    const one = await credit([line(21, 80, 16.8), line(10.5, 20, 2.1)]);
+    assert.equal(one.credit_left, 150);
+    const [payable] = await invoices.getPendingSupplierInvoices({ supplier_id: supplierId });
+    assert.deepEqual([payable.pending_amount, payable.credit_pending_amount], [333.6, 150]);
+    await assert.rejects(() => credit([line(21, 25, 5.25)]), (err) => err.responseBody.error === 'credit_note_exceeds_invoice_vat');
+    const two = await credit([line(21, 20, 4.2), line(10.5, 130, 13.65)]);
+    const final = await getSupplierCreditNoteBasis(invoice.id);
+    assert.deepEqual(final.credited_lines, [line(21, 100, 21), line(10.5, 150, 15.75)]);
+    assert.deepEqual([two.credit_left, final.available_total, final.pending_amount], [0, 165.75, 0]);
+    assert.equal(await creditToReceive(invoice.id, one.id, two.id), 0);
+});
 
 async function creditToReceive(...references) {
     const [[row]] = await pool.query(

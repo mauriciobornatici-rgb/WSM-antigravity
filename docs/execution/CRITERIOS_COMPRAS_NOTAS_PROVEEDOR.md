@@ -1,0 +1,15 @@
+# Notas de crédito de proveedores y conciliación de compras
+
+Criterios operativos adoptados el 17 de noviembre de 2026 para el circuito de unidades facturadas de más. La cuenta 1.1.06.01 permite seguir el reclamo hasta que el proveedor lo documente.
+
+| Situación | Tratamiento |
+|---|---|
+| Pago anterior a la nota | La factura sigue siendo exigible según las condiciones pactadas. Tesorería puede pagarla viendo el crédito esperado. El saldo exigible disminuye con la nota efectivamente recibida o con el pago. |
+| Nota parcial | Aplicar solo el importe documentado. El resto sigue abierto en el reclamo. Un acuerdo de quita definitiva necesita respaldo, identificación de la factura y aprobación contable antes de dar de baja el derecho. |
+| Entrega posterior | Si el proveedor confirmó que entregará la mercadería pendiente, registrar el remito cuando ingrese y vincularlo a su factura. Reservar la marca de nota a recibir para un crédito acordado. Si cambia el acuerdo después de registrar la factura, conciliar los documentos con el proveedor antes de volver a facturar la recepción o cancelar el reclamo. |
+| Error al cargar una nota | Corregir la registración interna con motivo, fecha, usuario y contraasiento. Conservar el comprobante, el asiento original y la historia de la cuenta. Si el error está en el documento fiscal emitido, corresponde solicitar el comprobante rectificativo al proveedor. Para un período declarado, cotejar la corrección con la presentación del período. |
+| Sobrepago | Conservar el saldo en favor de la tienda a nombre del mismo proveedor. Registrar el reintegro una vez acreditado en banco, con referencia, importe y moneda. El movimiento afecta Banco y Proveedores; la factura, el IVA y la caja física conservan sus importes. |
+| Crédito mayor que el reclamo | Identificar el motivo de la diferencia. Un descuento comercial atribuible a una compra forma parte del costo neto; comprobar si cambia el último costo por producto y revaluar las existencias que corresponda con el circuito de valuación. Para la diferencia global sin producto atribuible, usar el tratamiento de resultado previsto en ADR-029 únicamente después de confirmar el importe y el motivo. Evitar contabilizar dos veces la misma diferencia. |
+| IVA | En facturas A/M, contrastar la nota con la factura y los créditos anteriores por alícuota. En históricos sin desglose completo, ingresar el detalle del comprobante y cotejar el total de IVA disponible. Conservar los importes originales de facturas B/C según el tratamiento del ERP. |
+
+La distinción entre corrección interna y comprobante fiscal se apoya en la [RG 4540, biblioteca de ARCA](https://biblioteca.arca.gob.ar/search/query/norma.aspx?p=t%3ARAG%7Cn%3A4540%7Co%3A3%7Ca%3A2019%7Cf%3A31%2F07%2F2019). El criterio de precio de adquisición neto de descuentos y rebajas corresponde al párrafo 103 de la [RT 54, texto ordenado por RT 59, FACPCE](https://www.facpce.org.ar/wp-content/uploads/2024/07/Resolucion-Tecnica-N%C2%B0-59-TO-RT-54-NUA.pdf). El modo de cobro, los permisos y las alertas son decisiones operativas de la tienda.

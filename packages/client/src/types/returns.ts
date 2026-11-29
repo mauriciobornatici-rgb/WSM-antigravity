@@ -64,6 +64,9 @@ export type ReturnFormItem = {
     max_quantity: number;
     condition_status: string;
     unit_price: number;
+    // Por qué volvió y en qué estado (aparte de a dónde va la unidad).
+    reason_code?: string;
+    item_condition?: string;
 };
 
 export type SupplierReturnItem = {

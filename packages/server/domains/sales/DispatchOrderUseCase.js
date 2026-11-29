@@ -1,10 +1,13 @@
 import pool from '../../config/db.js';
 import auditService from '../../services/audit.service.js';
+import { businessError } from '../../utils/businessError.js';
+import defaultShipments from '../shipping/ShipmentService.js';
 
 export class DispatchOrderUseCase {
     constructor(dependencies = {}) {
         this.pool = dependencies.pool || pool;
         this.auditService = dependencies.auditService || auditService;
+        this.shipments = dependencies.shipments || defaultShipments;
         this.normalizeOrderStatus = dependencies.normalizeOrderStatus;
         this.assertOrderTransition = dependencies.assertOrderTransition;
     }
@@ -15,7 +18,7 @@ export class DispatchOrderUseCase {
             await connection.beginTransaction();
 
             const [orders] = await connection.query('SELECT * FROM orders WHERE id = ? FOR UPDATE', [orderId]);
-            if (orders.length === 0) throw new Error('Order not found');
+            if (orders.length === 0) throw businessError(404, { error: 'order_not_found', message: 'Pedido no encontrado.' });
             const currentStatus = typeof this.normalizeOrderStatus === 'function'
                 ? this.normalizeOrderStatus(orders[0].status)
                 : orders[0].status;
@@ -25,6 +28,11 @@ export class DispatchOrderUseCase {
             const nextStatus = typeof this.assertOrderTransition === 'function'
                 ? this.assertOrderTransition(currentStatus, requestedNextStatus)
                 : requestedNextStatus;
+
+            // Plan integral, etapa 2: a delivery is a shipment with its carrier, destination and history.
+            const shipment = isPickup
+                ? null
+                : await this.shipments.createForDispatch(connection, { order: orders[0], data, userId });
 
             await connection.query(`
                 UPDATE orders
@@ -56,7 +64,7 @@ export class DispatchOrderUseCase {
                 action: 'DISPATCH_ORDER',
                 entity_type: 'order',
                 entity_id: orderId,
-                new_values: { status: nextStatus, ...data }
+                new_values: { status: nextStatus, ...data, ...(shipment ? { shipment_id: shipment.id, carrier: shipment.carrier_name } : {}) }
             }, connection);
 
             await connection.commit();

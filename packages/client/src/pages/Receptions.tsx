@@ -12,6 +12,7 @@ import { formatMoney } from "@/lib/formatters";
 import { convertToCSV, downloadCSV } from "@/lib/exportUtils";
 import { todayInArgentina } from "@/lib/argentinaDate";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
 import { PendingOrdersSection } from "@/components/receptions/PendingOrdersSection";
 import { ReceptionForm } from "@/components/receptions/ReceptionForm";
 import { ReceptionsHistorySection } from "@/components/receptions/ReceptionsHistorySection";
@@ -105,6 +106,12 @@ export default function ReceptionsPage() {
         enabled: activeTab === "invoices",
     });
 
+    const creditNoteBasis = useQuery({
+        queryKey: ["supplier-invoices", creditNoteInvoice?.id, "credit-note-basis"],
+        queryFn: () => api.getSupplierCreditNoteBasis(creditNoteInvoice!.id),
+        enabled: Boolean(creditNoteInvoice),
+    });
+
     const suppliersQuery = useQuery({
         queryKey: queryKeys.suppliers.all,
         queryFn: () => api.getSuppliers(),
@@ -150,6 +157,7 @@ export default function ReceptionsPage() {
         onSuccess: async () => {
             await Promise.all([
                 queryClient.invalidateQueries({ queryKey: ["supplier-invoices"] }),
+                queryClient.invalidateQueries({ queryKey: ["supplier-payments", "pending-invoices"] }),
                 queryClient.invalidateQueries({ queryKey: queryKeys.suppliers.all }),
             ]);
         },
@@ -157,11 +165,13 @@ export default function ReceptionsPage() {
 
     const createCreditNoteMutation = useMutation({
         mutationFn: (payload: SupplierCreditNoteCreateInput) => api.createSupplierCreditNote(payload),
+        onError: () => queryClient.invalidateQueries({ queryKey: ["supplier-invoices"] }),
         onSuccess: async () => {
             await Promise.all([
                 queryClient.invalidateQueries({ queryKey: ["supplier-invoices"] }),
                 queryClient.invalidateQueries({ queryKey: queryKeys.suppliers.all }),
                 queryClient.invalidateQueries({ queryKey: ["current-accounts"] }),
+                queryClient.invalidateQueries({ queryKey: ["supplier-payments", "pending-invoices"] }),
             ]);
         },
     });
@@ -601,14 +611,20 @@ export default function ReceptionsPage() {
                             Registrá la nota de crédito por las unidades que la factura cobró de más. Baja la deuda con el proveedor.
                         </DialogDescription>
                     </DialogHeader>
-                    {creditNoteInvoice ? (
+                    {creditNoteInvoice && creditNoteBasis.isError ? (
+                        <div role="alert" className="space-y-2">
+                            <p>No se pudo cargar el detalle de la factura y sus notas anteriores.</p>
+                            <Button type="button" variant="outline" onClick={() => void creditNoteBasis.refetch()}>Reintentar</Button>
+                        </div>
+                    ) : creditNoteInvoice && creditNoteBasis.data ? (
                         <SupplierCreditNoteForm
                             key={creditNoteInvoice.id}
                             invoice={creditNoteInvoice}
+                            basis={creditNoteBasis.data}
                             onSubmit={handleCreateCreditNote}
                             onCancel={() => setCreditNoteInvoice(null)}
                         />
-                    ) : null}
+                    ) : <p role="status">Cargando el detalle de la factura…</p>}
                 </DialogContent>
             </Dialog>
 

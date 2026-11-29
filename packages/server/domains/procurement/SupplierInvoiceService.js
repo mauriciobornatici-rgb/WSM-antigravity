@@ -28,10 +28,11 @@ export class SupplierInvoiceService {
             SELECT si.*, s.name AS supplier_name, s.tax_id AS supplier_tax_id,
                    r.reception_number, po.po_number,
                    COALESCE(cn.applied_amount, 0) AS credit_applied_amount,
-                   COALESCE(cn.total_amount, 0) AS credit_notes_total
+                   COALESCE(cn.total_amount, 0) AS credit_notes_total, COALESCE(cn.note_count, 0) AS credit_note_count
             FROM supplier_invoices si
             LEFT JOIN (
-                SELECT supplier_invoice_id, SUM(applied_amount) AS applied_amount, SUM(total_amount) AS total_amount
+                SELECT supplier_invoice_id, SUM(CASE WHEN corrected_at IS NULL THEN applied_amount ELSE 0 END) AS applied_amount,
+                       SUM(CASE WHEN corrected_at IS NULL THEN total_amount ELSE 0 END) AS total_amount, COUNT(*) AS note_count
                 FROM supplier_credit_notes GROUP BY supplier_invoice_id
             ) cn ON cn.supplier_invoice_id = si.id
             LEFT JOIN suppliers s ON si.supplier_id = s.id
@@ -625,22 +626,22 @@ export class SupplierInvoiceService {
             }
             // ADR-029: the supplier's credit notes against an invoice lower what is left to pay.
             const [creditRows] = await pool.query(`
-                SELECT supplier_invoice_id, SUM(total_amount) AS credited_amount
+                SELECT supplier_invoice_id, SUM(total_amount) AS credited_amount, SUM(applied_amount) AS applied_amount
                 FROM supplier_credit_notes
-                WHERE supplier_invoice_id IN (?)
+                WHERE supplier_invoice_id IN (?) AND corrected_at IS NULL
                 GROUP BY supplier_invoice_id
             `, [invoiceIds]);
-            const creditedMap = {};
-            for (const cr of creditRows || []) {
-                creditedMap[cr.supplier_invoice_id] = Number(cr.credited_amount || 0);
-            }
+            const creditByInvoice = new Map((creditRows || []).map((credit) => [credit.supplier_invoice_id, credit]));
 
             for (const row of rows) {
                 const paid = paidMap[row.id] || 0;
-                const credited = creditedMap[row.id] || 0;
+                const credit = creditByInvoice.get(row.id);
+                const credited = Number(credit?.credited_amount || 0);
                 const total = Number(row.total_amount || 0);
                 row.paid_amount = paid;
                 row.credited_amount = credited;
+                const expectedCents = Math.round(Number(row.credit_expected_amount || 0) * 100);
+                row.credit_pending_amount = Math.max(0, expectedCents - Math.round(Number(credit?.applied_amount || 0) * 100)) / 100;
                 row.pending_amount = Math.max(0, Math.round((total - paid - credited) * 100) / 100);
             }
         }
@@ -680,7 +681,7 @@ export class SupplierInvoiceService {
         // 3. The supplier's credit notes (ADR-029), negative.
         const [creditNotes] = await pool.query(`
             SELECT scn.credit_note_type, scn.credit_note_number, scn.issue_date, s.name AS supplier_name, s.tax_id AS supplier_tax_id,
-                   scn.net_amount, scn.vat_amount, scn.other_taxes, scn.total_amount
+                   scn.net_amount, scn.vat_amount, scn.other_taxes, scn.total_amount, scn.corrected_at
             FROM supplier_credit_notes scn
             JOIN suppliers s ON scn.supplier_id = s.id
             ORDER BY scn.issue_date DESC
@@ -722,7 +723,7 @@ export class SupplierInvoiceService {
         }
 
         for (const note of creditNotes || []) {
-            records.push({
+            const original = {
                 date: new Date(note.issue_date),
                 type: `Nota de crédito ${note.credit_note_type}`,
                 number: note.credit_note_number,
@@ -731,6 +732,13 @@ export class SupplierInvoiceService {
                 subtotal: -Number(note.net_amount || 0),
                 iva: -Number(note.vat_amount || 0),
                 total: -Number(note.total_amount || 0)
+            };
+            records.push(original);
+            // Keep the original reporting period intact. The internal correction is dated today
+            // and distinct from any supplier-issued tax voucher or rectification of a filed return.
+            if (note.corrected_at) records.push({
+                ...original, date: new Date(note.corrected_at), type: `Corrección interna de carga de NC ${note.credit_note_type}`,
+                subtotal: -original.subtotal, iva: -original.iva, total: -original.total,
             });
         }
 

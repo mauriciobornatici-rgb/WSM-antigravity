@@ -1,5 +1,6 @@
 import { businessError } from '../../utils/businessError.js';
 import { vatCreditAccount } from '../../utils/vatAccounts.js';
+import { purchaseVatMatchesRate } from '@wsm/common';
 
 /**
  * The amounts of a purchase document (a supplier invoice or credit note), validated: its net, VAT,
@@ -27,7 +28,7 @@ export function purchaseDocumentAmounts(data) {
     // allowed), and the header amounts, when sent, must be the sums of the lines.
     for (const line of vatLines || []) {
         const expected = line.net * line.vat_rate / 100;
-        if (line.vat_rate > 0 && Math.abs(line.vat - expected) > Math.max(0.05, line.net * 0.001)) {
+        if (line.vat_rate > 0 && !purchaseVatMatchesRate(line.net, line.vat, line.vat_rate)) {
             throw businessError(400, {
                 error: 'invalid_vat_line',
                 message: `El IVA de la línea al ${line.vat_rate}% (${line.vat.toFixed(2)}) no corresponde a su neto (${expected.toFixed(2)}).`
@@ -66,14 +67,16 @@ export function purchaseDocumentAmounts(data) {
     const singleRate = !vatLines && data.vat_rate != null && data.vat_rate !== '' ? Number(data.vat_rate) : null;
     if (singleRate > 0 && vat > 0) {
         const expected = net * singleRate / 100;
-        if (Math.abs(vat - expected) > Math.max(0.05, net * 0.001)) {
+        if (!purchaseVatMatchesRate(net, vat, singleRate)) {
             throw businessError(400, {
                 error: 'invalid_vat_line',
                 message: `El IVA (${vat.toFixed(2)}) no corresponde al ${singleRate}% del neto (${expected.toFixed(2)}).`
             });
         }
     }
-    return { vatLines, net, vat, taxes, total };
+    // Keep an explicitly supplied single rate in the same detail table as mixed rates.
+    const recordedLines = vatLines || (singleRate == null ? null : [{ vat_rate: singleRate, net, vat }]);
+    return { vatLines: recordedLines, net, vat, taxes, total };
 }
 
 /**

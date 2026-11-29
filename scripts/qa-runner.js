@@ -52,6 +52,12 @@ const COMMANDS = Object.freeze({
         environment: 'qa',
         description: 'referential/integrity smoke against the dedicated loopback QA database',
     },
+    simulation: {
+        cwd: serverDirectory,
+        args: ['scripts/simulation/run-on-qa.mjs'],
+        environment: 'qa',
+        description: 'end-to-end operational simulation (API + ledger checks) against the loopback QA database',
+    },
     preflight: {
         cwd: serverDirectory,
         args: ['scripts/preflight-referential-integrity.js'],
@@ -102,7 +108,7 @@ export function executeQaCommand(mode, sourceEnvironment = process.env, only = n
 }
 
 function printUsage() {
-    console.log('Usage: node scripts/qa-runner.js <unit|coverage|rbac|integrity|preflight>');
+    console.log('Usage: node scripts/qa-runner.js <unit|coverage|integration|rbac|integrity|preflight|simulation>');
     for (const [name, command] of Object.entries(COMMANDS)) {
         console.log(`  ${name.padEnd(10)} ${command.description}`);
     }

@@ -306,6 +306,9 @@ class ReturnsService extends BaseService {
             targetLocation = null;
             movementType = 'rejected';
             movementReason = 'Devolución de cliente - Rechazada sin garantía';
+        } else {
+            // An unknown destination used to be booked as a loss with no reason.
+            throw businessError(400, { error: 'invalid_condition_status', message: `Destino de la unidad devuelta no válido: ${condition}.` });
         }
 
         if (targetLocation) {
@@ -360,9 +363,10 @@ class ReturnsService extends BaseService {
 
     async getReturns(filters = {}) {
         let query = `
-            SELECT r.*, c.name AS client_name, o.id AS order_number
+            SELECT r.*, c.name AS client_name, o.id AS order_number, ru.name AS received_by_name
             FROM client_returns r
             LEFT JOIN clients c ON r.client_id = c.id
+            LEFT JOIN users ru ON ru.id = r.received_by
             LEFT JOIN orders o ON r.order_id = o.id
             WHERE (r.deleted_at IS NULL)
         `;
@@ -524,17 +528,30 @@ class ReturnsService extends BaseService {
         return prices;
     }
 
-    async createReturn(data) {
+    async createReturn(data, { userId = null, ipAddress = null, canReturnWithoutSale = true } = {}) {
+        // Plan integral 3.1: a return goes against its sale (quantities and prices come from it).
+        // Without one it needs the approval permission and a reason.
+        if (!data.order_id && !canReturnWithoutSale) {
+            throw businessError(403, {
+                error: 'return_requires_sale',
+                message: 'La devolución tiene que indicar la venta. Sin comprobante solo la puede cargar un gerente o administrador.',
+            });
+        }
+        if (!data.order_id && !String(data.reason || '').trim()) {
+            throw businessError(400, { error: 'return_reason_required', message: 'Una devolución sin venta necesita el motivo.' });
+        }
         const conn = await pool.getConnection();
         try {
             await conn.beginTransaction();
 
             const returnId = crypto.randomUUID();
             await conn.query(
-                `INSERT INTO client_returns (id, client_id, customer_name, order_id, reason, status, refund_shipping, created_at)
-                 VALUES (?, ?, ?, ?, ?, 'pending', ?, NOW())`,
+                // Plan integral 3.2: who took it at the shop, when, and how it came back.
+                `INSERT INTO client_returns (id, client_id, customer_name, order_id, reason, status, refund_shipping, created_at,
+                                             received_by, received_at, channel)
+                 VALUES (?, ?, ?, ?, ?, 'pending', ?, NOW(), ?, NOW(), ?)`,
                 [returnId, data.client_id || null, data.customer_name || null, data.order_id || null, data.reason || null,
-                    data.refund_shipping && data.order_id ? 1 : 0]
+                    data.refund_shipping && data.order_id ? 1 : 0, userId, data.channel || 'counter']
             );
 
             if (data.items && data.items.length > 0) {
@@ -545,10 +562,13 @@ class ReturnsService extends BaseService {
                     item.product_id,
                     item.quantity,
                     item.condition_status || 'sellable',
-                    unitPrices.get(item.product_id)
+                    unitPrices.get(item.product_id),
+                    // Plan integral 3.3: why it came back and in what state, apart from where it goes.
+                    item.reason_code || null,
+                    item.item_condition || null
                 ]);
                 await conn.query(
-                    `INSERT INTO client_return_items (id, return_id, product_id, quantity, condition_status, unit_price) VALUES ?`,
+                    `INSERT INTO client_return_items (id, return_id, product_id, quantity, condition_status, unit_price, reason_code, item_condition) VALUES ?`,
                     [values]
                 );
 
@@ -559,8 +579,64 @@ class ReturnsService extends BaseService {
                 await conn.query('UPDATE client_returns SET total_amount = ? WHERE id = ?', [totals[0].total, returnId]);
             }
 
+            // Who took the return and what came back (only the approval used to be audited).
+            await auditService.log({
+                user_id: userId,
+                action: 'CREATE_CLIENT_RETURN',
+                entity_type: 'client_return',
+                entity_id: returnId,
+                new_values: {
+                    order_id: data.order_id || null,
+                    client_id: data.client_id || null,
+                    reason: data.reason || null,
+                    refund_shipping: Boolean(data.refund_shipping && data.order_id),
+                    items: (data.items || []).map((item) => ({
+                        product_id: item.product_id, quantity: item.quantity, condition_status: item.condition_status || 'sellable',
+                    })),
+                },
+                ip_address: ipAddress,
+            }, conn);
             await conn.commit();
             return { id: returnId };
+        } catch (error) {
+            await conn.rollback();
+            throw error;
+        } finally {
+            conn.release();
+        }
+    }
+
+    /**
+     * Rejects or annuls a return that was not approved (plan integral 3.4). Nothing was moved
+     * yet (stock, credit note and entries belong to the approval), so only the status changes;
+     * its units become returnable again. The reason stays in the audit log.
+     */
+    async closeReturn(returnId, status, reason, actorUserId = null, ipAddress = null) {
+        const conn = await pool.getConnection();
+        try {
+            await conn.beginTransaction();
+            const [rows] = await conn.query('SELECT id, status FROM client_returns WHERE id = ? AND deleted_at IS NULL FOR UPDATE', [returnId]);
+            if (rows.length === 0) {
+                throw businessError(404, { error: 'not_found', message: 'Devolución no encontrada.' });
+            }
+            if (rows[0].status !== 'pending') {
+                throw businessError(409, {
+                    error: 'return_not_pending',
+                    message: 'Solo se puede rechazar o anular una devolución pendiente. Una aprobada se corrige con sus comprobantes.',
+                });
+            }
+            await conn.query('UPDATE client_returns SET status = ?, closed_reason = ? WHERE id = ?', [status, reason, returnId]);
+            await auditService.log({
+                user_id: actorUserId,
+                action: status === 'rejected' ? 'REJECT_CLIENT_RETURN' : 'CANCEL_CLIENT_RETURN',
+                entity_type: 'client_return',
+                entity_id: returnId,
+                old_values: { status: rows[0].status },
+                new_values: { status, reason },
+                ip_address: ipAddress,
+            }, conn);
+            await conn.commit();
+            return { success: true, return_id: returnId, status };
         } catch (error) {
             await conn.rollback();
             throw error;

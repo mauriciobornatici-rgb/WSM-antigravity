@@ -1,7 +1,15 @@
 # Estado de ejecución — WSM SportsERP
 
-Última revisión: 2026-10-12.
+Última revisión: 2026-11-17.
 Continuidad actual: [.agents/context/TASKS.md](../../.agents/context/TASKS.md).
+
+## Ensayo sobre el respaldo histórico (2026-11-17)
+
+Se verificó el SHA-256 del respaldo del 4 de septiembre y se restauró en MySQL 8.0.46 sin red. El dump antiguo incluía valores de cuatro columnas generadas, por lo que la importación directa fallaba con error 3105. En la copia de ensayo se importaron esos lotes mediante tablas temporales y se dejaron recalcular las columnas. El esquema de destino usó la colación histórica `utf8mb4_unicode_ci`. Se repusieron los seis triggers de la migración 029 que el dump antiguo omitía pese a registrarla como aplicada.
+
+Las migraciones hasta 069 y la reparación de stock terminaron en la copia. El diagnóstico encontró un asiento de recepción duplicado con vínculo exacto y otros dos sin factura asociada (asientos 5 y 8, total $18.151,21). Para ensayar la transición se revirtieron también esos dos asientos, exclusivamente en la copia. En producción hace falta cotejarlos con la documentación del proveedor antes de decidir.
+
+Con inicio de ejercicio de ensayo 2026-01-01, la simulación de valuación dio `after.ok = true`. Inventario y stock valuado coincidieron en $7.817.000; mercadería recibida a facturar en $1.545.757; notas de crédito a recibir en $0. Quedó una unidad sin costo. El respaldo es de septiembre y estos importes corresponden solo a esa fecha de corte. El nuevo exportador y restaurador reprodujeron exactamente 72 tablas, 1.233 filas y las seis definiciones de triggers en un segundo ciclo con gzip.
 
 ## Hito: gates completos y refactor del servidor (2026-10-12)
 

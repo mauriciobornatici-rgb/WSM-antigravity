@@ -177,6 +177,8 @@ export const zodSchemas = {
     supplierPaymentCreate: z.object({
         body: commonSchemas.supplierPaymentCreateSchema
     }),
+    supplierBankRefundFilters: z.object({ query: commonSchemas.supplierBankRefundFiltersSchema }),
+    supplierBankRefundCreate: z.object({ body: commonSchemas.supplierBankRefundCreateSchema }),
     supplierInvoiceFilters: z.object({
         query: commonSchemas.supplierInvoiceFiltersSchema.optional()
     }),
@@ -188,6 +190,10 @@ export const zodSchemas = {
     }),
     supplierCreditNoteCreate: z.object({
         body: commonSchemas.supplierCreditNoteCreateSchema
+    }),
+    supplierCreditNoteCorrection: z.object({
+        params: z.object({ id: commonSchemas.uuidSchema }),
+        body: commonSchemas.supplierCreditNoteCorrectionSchema,
     }),
     qualityCheck: z.object({
         body: commonSchemas.qualityCheckSchema
@@ -327,6 +333,14 @@ export const zodSchemas = {
     }),
     clientReturnCreate: z.object({
         body: commonSchemas.clientReturnCreateSchema
+    }),
+    carrierCreate: z.object({ body: commonSchemas.carrierSchema }),
+    carrierUpdate: z.object({ params: z.object({ id: commonSchemas.uuidSchema }), body: commonSchemas.carrierSchema }),
+    shipmentFilters: z.object({ query: commonSchemas.shipmentFiltersSchema.optional() }),
+    shipmentEvent: z.object({ params: z.object({ id: commonSchemas.uuidSchema }), body: commonSchemas.shipmentEventSchema }),
+    clientReturnDecision: z.object({
+        params: z.object({ id: commonSchemas.uuidSchema }),
+        body: commonSchemas.clientReturnDecisionSchema
     }),
     creditNotesFilters: z.object({
         query: commonSchemas.creditNotesFiltersSchema.optional()

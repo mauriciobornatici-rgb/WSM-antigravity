@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 
 import { SupplierCreditNoteService } from '../domains/procurement/SupplierCreditNoteService.js';
 import { SupplierInvoiceService } from '../domains/procurement/SupplierInvoiceService.js';
+import { getSupplierCreditNoteBasis } from '../domains/procurement/supplierCreditNoteBasis.js';
+import { supplierCreditNoteCreateSchema } from '@wsm/common';
 import { normalizeVoucherNumber, purchaseDocumentAmounts } from '../domains/procurement/purchaseDocumentAmounts.js';
 import accountingService from '../services/accounting.service.js';
 import auditService from '../services/audit.service.js';
@@ -10,20 +12,23 @@ import { mockPool } from './helpers/mockDb.js';
 
 // ADR-029: the supplier's credit note settles what its invoice left in 1.1.06.01.
 
-function harness(t, { invoice = {}, applied = 0, credited = 0, paid = 0, duplicate = false, supplier = true, failOn = null } = {}) {
+function harness(t, { invoice = {}, applied = 0, credited = 0, paid = 0, duplicate = false, supplier = true, failOn = null, vatHistory = {} } = {}) {
     const calls = [];
+    const invoiceRow = {
+        id: 'inv', supplier_id: 's', invoice_type: 'A', invoice_number: '0001-1', status: 'approved',
+        total_amount: 399.3, net_amount: 330, vat_amount: 69.3, credit_expected_amount: 110, ...invoice,
+    };
     const conn = mockPool(t, async (sql, params) => {
         const statement = String(sql).replace(/\s+/g, ' ').trim();
         calls.push({ statement, params });
         if (failOn && statement.includes(failOn.statement)) throw failOn.error;
         if (statement.includes('FROM supplier_invoices WHERE id = ? FOR UPDATE')) {
-            return [invoice === null ? [] : [{
-                id: 'inv', supplier_id: 's', invoice_type: 'A', invoice_number: '0001-1', status: 'approved',
-                total_amount: 399.3, credit_expected_amount: 110, ...invoice,
-            }]];
+            return [invoice === null ? [] : [invoiceRow]];
         }
         if (statement.includes('FROM suppliers WHERE id = ? AND deleted_at IS NULL FOR UPDATE')) return [supplier ? [{ id: params[0] }] : []];
-        if (statement.includes('SUM(applied_amount)')) return [[{ applied, credited }]];
+        if (statement.startsWith('WITH notes AS')) return [invoice === null ? [] : [{
+            ...invoiceRow, applied, credited, credited_net: 0, credited_vat: 0, invoice_lines: null, credited_lines: null, ...vatHistory,
+        }]];
         if (statement.includes('SELECT id FROM supplier_credit_notes')) return [duplicate ? [{ id: 'old' }] : []];
         if (statement.includes('FROM supplier_payments')) return [[{ paid }]];
         return [[]];
@@ -171,6 +176,49 @@ test('the amounts of a purchase document are checked before anything is booked',
     refused({ net_amount: 100, vat_amount: 30, vat_rate: 21 }, 'invalid_vat_line');
     assert.equal(purchaseDocumentAmounts({ net_amount: 100, vat_amount: 0, vat_rate: 21 }).total, 100);
     assert.equal(purchaseDocumentAmounts({ net_amount: 99.99, vat_amount: 21, vat_rate: 21 }).vat, 21);
+});
+
+test('A/M limits use cumulative IVA per rate, including repeated lines of the same rate', async (t) => {
+    const row = (vat_rate, net_amount, vat_amount) => ({ vat_rate, net_amount, vat_amount });
+    const h = harness(t, {
+        invoice: { invoice_type: 'M', net_amount: 200, vat_amount: 31.5 }, applied: 25, credited: 27.63,
+        vatHistory: { invoice_lines: [row(21, 100, 21), row(10.5, 100, 10.5)], credited_net: 25, credited_vat: 2.63, credited_lines: [row(10.5, 25, 2.63)] },
+    });
+    // $7.87 remain at 10.5%. Neither individual row exhausts the limit, together they exceed it.
+    await assert.rejects(() => h.service.createCreditNote(note({
+        vat_lines: [row(10.5, 40, 4.2), row(10.5, 35, 3.68)], net_amount: 75, vat_amount: 7.88, total_amount: 82.88,
+    }), 'u'), (err) => err.responseBody.error === 'credit_note_exceeds_invoice_vat' && err.message.includes('7,87'));
+    assert.ok(h.rolledBack());
+    assert.deepEqual(h.entries, []);
+    const result = await h.service.createCreditNote(note({
+        vat_lines: [row(10.5, 75, 7.87), row(21, 10, 2.1)], net_amount: 85, vat_amount: 9.97, total_amount: 94.97,
+    }), 'u');
+    assert.equal(result.credit_left, 0);
+});
+
+test('missing historical detail requires an explicit rate and enforces the remaining global IVA', async (t) => {
+    const h = harness(t, { invoice: { net_amount: 200, vat_amount: 31.5 }, vatHistory: {
+        credited_vat: 25, credited_net: 120, credited_lines: [{ vat_rate: null, net_amount: 120, vat_amount: 25 }],
+        invoice_lines: [{ vat_rate: 21, net_amount: 100, vat_amount: 21 }, { vat_rate: 10.5, net_amount: 100, vat_amount: 10.5 }],
+    } });
+    const basis = await getSupplierCreditNoteBasis('inv');
+    assert.equal(basis.rate_limits_known, false);
+    assert.equal(basis.credited_lines[0].vat_rate, null);
+    await assert.rejects(() => h.service.createCreditNote(note({ net_amount: 1, vat_amount: 0, vat_rate: undefined, total_amount: 1 }), 'u'),
+        (err) => err.responseBody.error === 'invalid_vat_rate');
+    await assert.rejects(() => h.service.createCreditNote(note({ net_amount: 32, vat_amount: 6.72, total_amount: 38.72 }), 'u'),
+        (err) => err.responseBody.error === 'credit_note_exceeds_invoice_vat' && err.message.includes('6,50'));
+    await h.service.createCreditNote(note({ net_amount: 30, vat_amount: 6.3, total_amount: 36.3 }), 'u');
+    const saved = h.calls.find(({ statement }) => statement.startsWith('INSERT INTO supplier_credit_note_vat_lines'));
+    assert.deepEqual(saved.params.slice(2), [21, 30, 6.3]);
+    for (const rate of [null, '', false]) {
+        const parsed = supplierCreditNoteCreateSchema.safeParse({ ...note(), supplier_invoice_id: 'd0694752-4096-45ac-a303-854ce1adfb80',
+            vat_lines: [{ vat_rate: rate, net_amount: 1, vat_amount: 0 }],
+        });
+        assert.equal(parsed.success, false);
+    }
+    harness(t, { invoice: null });
+    await assert.rejects(() => getSupplierCreditNoteBasis('missing'), (err) => err.statusCode === 404);
 });
 
 test('voucher numbers are kept as point of sale-number', () => {

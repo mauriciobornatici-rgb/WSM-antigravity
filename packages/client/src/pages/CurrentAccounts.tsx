@@ -270,6 +270,11 @@ export default function CurrentAccountsPage() {
             credit: 0,
             balanceAfter: 0
         }));
+        const correctedNoteRows: UnifiedMovement[] = supplierCreditNotes.flatMap((note) => note.corrected_at ? [{
+            id: `${note.id}-correction`, date: note.corrected_at, type: 'adjustment', typeLabel: 'Corrección interna de carga de NC',
+            reference: `NC ${note.credit_note_type}-${note.credit_note_number}`, description: note.correction_reason || '',
+            debit: 0, credit: Number(note.total_amount), balanceAfter: 0,
+        }] : []);
 
         // A payment is already listed from supplier_payments: its 'expense' movement (same id as
         // reference) is not listed again.
@@ -289,7 +294,7 @@ export default function CurrentAccountsPage() {
                 balanceAfter: 0
             }));
 
-        return [...invoiceRows, ...paymentRows, ...returnRows, ...creditNoteRows, ...transactionRows].sort(
+        return [...invoiceRows, ...paymentRows, ...returnRows, ...creditNoteRows, ...correctedNoteRows, ...transactionRows].sort(
             (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()
         );
     }, [selectedSupplierId, supplierInvoices, supplierPayments, supplierReturns, supplierCreditNotes, supplierTransactions]);

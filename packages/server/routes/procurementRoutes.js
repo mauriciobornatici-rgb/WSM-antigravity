@@ -35,15 +35,19 @@ router.post('/returns/:id/approve', supplierReturnRoles, validate(schemas.idPara
 // Supplier payments
 router.get('/supplier-payments', supplierPaymentRoles, validate(schemas.supplierPaymentFilters), procurementController.getSupplierPayments);
 router.post('/supplier-payments', supplierPaymentRoles, validate(schemas.supplierPaymentCreate), procurementController.createSupplierPayment);
+router.get('/supplier-bank-refunds', supplierPaymentRoles, validate(schemas.supplierBankRefundFilters), procurementController.getSupplierBankRefunds);
+router.post('/supplier-bank-refunds', supplierPaymentRoles, validate(schemas.supplierBankRefundCreate), procurementController.createSupplierBankRefund);
 
 // Supplier Invoices
 router.get('/supplier-invoices/pending', purchaseOrderReadRoles, supplierInvoiceController.getPendingSupplierInvoices);
+router.get('/supplier-invoices/:id/credit-note-basis', purchaseOrderReadRoles, validate(schemas.idParam), supplierInvoiceController.getCreditNoteBasis);
 router.get('/supplier-invoices', purchaseOrderReadRoles, validate(schemas.supplierInvoiceFilters), supplierInvoiceController.getSupplierInvoices);
 router.post('/supplier-invoices', purchaseOrderWriteRoles, validate(schemas.supplierInvoiceCreate), supplierInvoiceController.createSupplierInvoice);
 router.post('/supplier-payments/bulk', supplierPaymentRoles, supplierInvoiceController.registerBulkSupplierPayments);
 // ADR-029: supplier credit notes for units an invoice charged of more.
 router.get('/supplier-credit-notes', purchaseOrderReadRoles, validate(schemas.supplierCreditNoteFilters), supplierInvoiceController.getSupplierCreditNotes);
 router.post('/supplier-credit-notes', purchaseOrderWriteRoles, validate(schemas.supplierCreditNoteCreate), supplierInvoiceController.createSupplierCreditNote);
+router.post('/supplier-credit-notes/:id/correct', purchaseOrderWriteRoles, validate(schemas.supplierCreditNoteCorrection), supplierInvoiceController.correctSupplierCreditNote);
 
 
 // Quality checks

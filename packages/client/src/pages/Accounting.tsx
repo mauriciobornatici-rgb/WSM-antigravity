@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from "react"
+import { convertToCSV, downloadCSV } from "@/lib/exportUtils"
 import { daysAgoInArgentina, todayInArgentina } from "@/lib/argentinaDate"
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts"
 import { api, type BalanceSheetResponse } from "@/services/api"
@@ -243,37 +244,27 @@ export default function AccountingPage() {
             return;
         }
 
-        const headers = ["Nro Asiento", "Fecha", "Concepto / Detalle", "Código Cuenta", "Nombre Cuenta", "Debe", "Haber", "Notas Partida"];
-        const rows: Array<Array<string | number>> = [];
-
-        for (const entry of journalEntries) {
-            for (let i = 0; i < entry.lines.length; i++) {
-                const line = entry.lines[i]!;
-                rows.push([
-                    entry.entry_number,
-                    new Date(entry.date).toLocaleDateString("es-AR"),
-                    i === 0 ? `"${entry.description.replace(/"/g, '""')}"` : "",
-                    line.account_code,
-                    line.account_name,
-                    line.debit || "",
-                    line.credit || "",
-                    `"${(line.notes || "").replace(/"/g, '""')}"`
-                ]);
-            }
-        }
-
-        const csvContent =
-            "\uFEFF" +
-            [headers.join(";"), ...rows.map((r) => r.join(";"))].join("\n");
-
-        const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.setAttribute("href", url);
-        link.setAttribute("download", `libro_diario_sports_erp_${new Date().toISOString().split('T')[0]}.csv`);
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+        // Text cells are quoted and neutralized against Excel formulas (exportUtils).
+        const rows = journalEntries.flatMap((entry) => entry.lines.map((line, index) => ({
+            entry_number: entry.entry_number,
+            date: new Date(entry.date).toLocaleDateString("es-AR"),
+            description: index === 0 ? entry.description : "",
+            account_code: line.account_code,
+            account_name: line.account_name,
+            debit: line.debit || "",
+            credit: line.credit || "",
+            notes: line.notes || "",
+        })));
+        downloadCSV(`libro_diario_sports_erp_${todayInArgentina()}.csv`, convertToCSV(rows, [
+            { key: "entry_number", label: "Nro. de asiento" },
+            { key: "date", label: "Fecha" },
+            { key: "description", label: "Concepto / Detalle" },
+            { key: "account_code", label: "Código de cuenta" },
+            { key: "account_name", label: "Nombre de cuenta" },
+            { key: "debit", label: "Debe" },
+            { key: "credit", label: "Haber" },
+            { key: "notes", label: "Notas de la partida" },
+        ], { separator: ";" }));
         toast.success("¡Libro Diario exportado con éxito para la contadora!");
     }
 
@@ -283,7 +274,6 @@ export default function AccountingPage() {
             return;
         }
 
-        const headers = ["Categoría / Cuenta", "Código", "Saldo ($)"];
         const rows: Array<Array<string | number>> = [];
 
         // Activo Corriente
@@ -331,18 +321,11 @@ export default function AccountingPage() {
         rows.push(["TOTAL PASIVO + PATRIMONIO NETO", "", balanceSheet.totals.total_liabilities_and_equity]);
         rows.push(["Diferencia de Balance", "", balanceSheet.totals.discrepancy]);
 
-        const csvContent =
-            "\uFEFF" +
-            [headers.join(";"), ...rows.map((r) => r.join(";"))].join("\n");
-
-        const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.setAttribute("href", url);
-        link.setAttribute("download", `balance_general_sports_erp_${new Date().toISOString().split('T')[0]}.csv`);
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+        downloadCSV(`balance_general_sports_erp_${todayInArgentina()}.csv`, convertToCSV(
+            rows.map(([name, code, balance]) => ({ name, code, balance })),
+            [{ key: "name", label: "Categoría / Cuenta" }, { key: "code", label: "Código" }, { key: "balance", label: "Saldo ($)" }],
+            { separator: ";" },
+        ));
         toast.success("¡Balance General (RT 9) exportado con éxito!");
     }
 

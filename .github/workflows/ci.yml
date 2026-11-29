@@ -7,11 +7,8 @@ on:
       - master
       - staging
       - 'codex/**'
+  # Every pull request, also the ones stacked on another branch.
   pull_request:
-    branches:
-      - main
-      - master
-      - staging
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -20,7 +17,7 @@ concurrency:
 jobs:
   validate:
     name: Deterministic Quality Gates
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout repository
@@ -58,7 +55,7 @@ jobs:
 
   isolated-tests:
     name: Isolated Backend Tests and Coverage
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout repository
@@ -84,7 +81,7 @@ jobs:
 
   e2e:
     name: Playwright Chromium E2E
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout repository
@@ -113,7 +110,7 @@ jobs:
 
   mysql-qa:
     name: Ephemeral MySQL QA Smokes
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout repository
@@ -149,6 +146,10 @@ jobs:
       # Locks, constraints and concurrency can only be proven against a real database.
       - name: Run real-MySQL integration tests
         run: npm run qa:integration
+
+      # The whole operation end to end (purchases, sales, returns, cash, ledger): 171 checks.
+      - name: Run operational simulation
+        run: npm run qa:simulation
 
       - name: Remove ephemeral QA database
         if: always()

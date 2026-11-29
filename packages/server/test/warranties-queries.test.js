@@ -75,7 +75,7 @@ test('createReturn supports a document without items and rolls back database err
         return [[]];
     });
     connection.commit = async () => { committed = true; };
-    const result = await returnsService.createReturn({ customer_name: 'Ana' });
+    const result = await returnsService.createReturn({ customer_name: 'Ana', reason: 'Sin comprobante' });
     assert.ok(result.id);
     assert.equal(committed, true);
 });
@@ -231,7 +231,7 @@ test('createReturn rolls back and releases its connection on insert failure', as
     let released = 0;
     connection.rollback = async () => { rolledBack += 1; };
     connection.release = () => { released += 1; };
-    await assert.rejects(() => returnsService.createReturn({}), /return insert failed/);
+    await assert.rejects(() => returnsService.createReturn({ reason: 'Sin comprobante' }), /return insert failed/);
     assert.equal(rolledBack, 1);
     assert.equal(released, 1);
 });
@@ -435,4 +435,73 @@ test('authorizeCreditNote delegates to the shared ARCA flow with the credit note
     const result = await creditNotesService.authorizeCreditNote('cn-1', 'u-1');
     assert.equal(result.status, 'authorized');
     assert.deepEqual(calls, [[creditNoteArcaAdapter, 'cn-1', 'u-1']]);
+});
+
+// ---- Plan integral, etapa 3: a return goes against its sale, and can be rejected or annulled ----
+
+test('a return without its sale needs the approval permission and a reason', async () => {
+    await assert.rejects(
+        () => returnsService.createReturn({ reason: 'Regalo' }, { canReturnWithoutSale: false }),
+        (err) => err.statusCode === 403 && err.responseBody.error === 'return_requires_sale'
+    );
+    await assert.rejects(
+        () => returnsService.createReturn({ reason: '  ' }, { canReturnWithoutSale: true }),
+        (err) => err.statusCode === 400 && err.responseBody.error === 'return_reason_required'
+    );
+});
+
+test('an unknown destination for a returned unit is refused, never booked as a loss', async () => {
+    const connection = { query: async () => [[]] };
+    await assert.rejects(
+        () => returnsService._increaseInventoryForReturn(connection, { returnId: 'r', item: { product_id: 'p', quantity: 1, condition_status: 'open_box' } }),
+        (err) => err.statusCode === 400 && err.responseBody.error === 'invalid_condition_status'
+    );
+});
+
+test('rejecting or annulling a pending return only changes its status and audits the reason', async (t) => {
+    const calls = [];
+    let status = 'pending';
+    mockPool(t, async (sql, params) => {
+        const statement = String(sql).replace(/\s+/g, ' ').trim();
+        calls.push({ statement, params });
+        if (statement.startsWith('SELECT id, status FROM client_returns')) return [status ? [{ id: 'r', status }] : []];
+        return [[]];
+    });
+    const result = await returnsService.closeReturn('r', 'rejected', 'No es de esta tienda', 'u1');
+    assert.deepEqual(result, { success: true, return_id: 'r', status: 'rejected' });
+    assert.deepEqual(calls.find(({ statement }) => statement.startsWith('UPDATE client_returns')).params, ['rejected', 'No es de esta tienda', 'r']);
+    const audit = calls.find(({ statement }) => statement.includes('audit_logs'));
+    assert.ok(audit, 'the decision is audited');
+    assert.ok(!calls.some(({ statement }) => /inventory|credit_notes|journal/.test(statement)), 'no stock, note or entry is touched');
+
+    status = 'approved';
+    await assert.rejects(() => returnsService.closeReturn('r', 'cancelled', 'Error', 'u1'), (err) => err.statusCode === 409 && err.responseBody.error === 'return_not_pending');
+    status = null;
+    await assert.rejects(() => returnsService.closeReturn('r', 'cancelled', 'Error', 'u1'), (err) => err.statusCode === 404);
+});
+
+test('a return keeps who took it, how it came back, and why and how each product came back', async (t) => {
+    const calls = [];
+    mockPool(t, async (sql, params) => {
+        const statement = String(sql).replace(/\s+/g, ' ').trim();
+        calls.push({ statement, params });
+        if (statement.includes('SELECT id FROM orders')) return [[{ id: 'o' }]];
+        if (statement.includes('FROM order_items WHERE order_id')) return [[{ product_id: 'p', quantity: 2, unit_price: 20 }]];
+        if (statement.includes('AS total FROM client_return_items')) return [[{ total: 20 }]];
+        return [[]];
+    });
+    await returnsService.createReturn({
+        order_id: 'o', channel: 'shipment',
+        items: [{ product_id: 'p', quantity: 1, condition_status: 'supplier_rma', reason_code: 'defect', item_condition: 'damaged' }],
+    }, { userId: 'u7' });
+    const header = calls.find(({ statement }) => statement.includes('INSERT INTO client_returns'));
+    assert.deepEqual(header.params.slice(-2), ['u7', 'shipment']);
+    const items = calls.find(({ statement }) => statement.includes('INSERT INTO client_return_items'));
+    assert.deepEqual(items.params[0][0].slice(2), ['p', 1, 'supplier_rma', 20, 'defect', 'damaged']);
+
+    // At the counter by default; reason and condition are optional.
+    calls.length = 0;
+    await returnsService.createReturn({ order_id: 'o', items: [{ product_id: 'p', quantity: 1 }] });
+    assert.deepEqual(calls.find(({ statement }) => statement.includes('INSERT INTO client_returns')).params.slice(-2), [null, 'counter']);
+    assert.deepEqual(calls.find(({ statement }) => statement.includes('INSERT INTO client_return_items')).params[0][0].slice(4), ['sellable', 20, null, null]);
 });
