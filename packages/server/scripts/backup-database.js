@@ -14,6 +14,7 @@
  */
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
@@ -155,6 +156,19 @@ async function dumpTriggers(connection, file, hasMigrations) {
     }
 }
 
+// The record the daily control reads (migration 077). The backup is already safe on disk: a
+// database without the table, or a user that cannot insert, only loses the record.
+async function recordBackup(connection, { filename, hash, bytes, totalRows }) {
+    try {
+        await connection.query(
+            'INSERT INTO backup_runs (id, finished_at, file_name, sha256, bytes, total_rows, host) VALUES (?, NOW(), ?, ?, ?, ?, ?)',
+            [crypto.randomUUID(), filename, hash, bytes, totalRows, os.hostname().slice(0, 100)]
+        );
+    } catch (error) {
+        console.warn(`[WARN] El respaldo se hizo, pero no quedó registrado para el control diario: ${error.message}`);
+    }
+}
+
 export async function runBackup(options, connect = connectDatabase) {
     await fs.promises.mkdir(options.outputDir, { recursive: true });
     const connection = await connect();
@@ -205,6 +219,7 @@ export async function runBackup(options, connect = connectDatabase) {
             await fs.promises.rename(temporaryPath, temporaryPath.slice(0, -'.partial'.length));
         }
         console.log(`[SUCCESS] SQL dump created: ${sqlPath} (${totalRows} rows, SHA-256 ${hash})`);
+        await recordBackup(connection, { filename, hash, bytes: bytes.length, totalRows });
         return sqlPath;
     } finally {
         try {

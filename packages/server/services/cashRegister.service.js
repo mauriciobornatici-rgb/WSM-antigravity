@@ -148,7 +148,7 @@ class CashRegisterService {
             const summary = await calculateShiftExpectedBalance(connection, shiftId);
             const expectedBalance = summary.expected_balance;
             const actualBalanceNumber = Number(actualBalance || 0);
-            const difference = actualBalanceNumber - expectedBalance;
+            const difference = Math.round((actualBalanceNumber - expectedBalance) * 100) / 100;
 
             await connection.query(`
             UPDATE cash_shifts
@@ -167,6 +167,22 @@ class CashRegisterService {
                 [shift.cash_register_id]
             );
 
+            // ADR-034 (usuario, 2026-11-29): what the count missed or found over is posted when
+            // the shift closes, so the ledger's cash is the cash that was counted.
+            const amount = Math.abs(difference);
+            const shortage = difference < 0;
+            const label = `${shortage ? 'Faltante' : 'Sobrante'} de caja al cerrar el turno`;
+            const journalEntry = await accountingService.createJournalEntryIfAny(connection, {
+                date: new Date(),
+                description: label,
+                reference_type: 'cash_shift_close',
+                reference_id: shiftId,
+                lines: [
+                    { account_code: shortage ? ACCOUNTS.GENERAL_EXPENSES : ACCOUNTS.CASH, debit: amount, credit: 0, notes: label },
+                    { account_code: shortage ? ACCOUNTS.CASH : ACCOUNTS.OTHER_INCOME, debit: 0, credit: amount, notes: label },
+                ],
+            });
+
             await auditService.log({
                 user_id: closedBy,
                 action: 'CLOSE_SHIFT',
@@ -182,6 +198,7 @@ class CashRegisterService {
                     expected_balance: expectedBalance,
                     actual_balance: actualBalanceNumber,
                     difference,
+                    difference_posted: Boolean(journalEntry),
                     closed_by: closedBy,
                     notes: notes || null
                 },

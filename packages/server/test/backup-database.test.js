@@ -20,10 +20,12 @@ async function temporaryDirectory(t) {
 
 function sourceFixture({ migrations = false, migrated = false } = {}) {
     const calls = [];
+    const recorded = [];
     let live = 10;
     let snapshot;
     return {
         calls,
+        recorded,
         async query(sql, params) {
             calls.push(sql);
             if (sql.startsWith('SELECT DATABASE()')) return [[{ name: 'fixtures', collation }]];
@@ -59,6 +61,7 @@ function sourceFixture({ migrations = false, migrated = false } = {}) {
             if (sql === 'SHOW CREATE TRIGGER `protect`') {
                 return [[{ 'SQL Original Statement': triggerSql, sql_mode: 'STRICT_TRANS_TABLES', collation_connection: collation }]];
             }
+            if (sql.startsWith('INSERT INTO backup_runs')) { recorded.push(params); return []; }
             throw new Error(`Unexpected SQL: ${sql}`);
         },
         async commit() { calls.push('COMMIT'); },
@@ -73,7 +76,14 @@ test('backup and restore keep one snapshot, writable columns and the exact compo
     const file = await runBackup({ outputDir: dir, gzip: true }, async () => source);
     const sql = await fs.readFile(file, 'utf8');
     assert.match(sql, /^-- Schema collation: utf8mb4_unicode_ci$/m);
-    assert.deepEqual(source.calls.slice(-2), ['COMMIT', 'END']);
+    // The dump is read-only and committed before the record of the backup is written (migration 077).
+    assert.equal(source.calls.at(-3), 'COMMIT');
+    assert.match(source.calls.at(-2), /^INSERT INTO backup_runs/);
+    assert.equal(source.calls.at(-1), 'END');
+    const [, recordedName, recordedHash, recordedBytes, recordedRows] = source.recorded[0];
+    assert.equal(recordedName, path.basename(file));
+    assert.match(recordedHash, /^[0-9a-f]{64}$/);
+    assert.ok(recordedBytes > 0 && recordedRows > 0);
     assert.ok(source.calls.indexOf('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ') <
         source.calls.indexOf('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY'));
     for (const name of ['items', 'ledger']) {

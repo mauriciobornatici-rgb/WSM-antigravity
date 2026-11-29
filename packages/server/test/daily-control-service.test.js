@@ -55,19 +55,14 @@ test('a run keeps what each control found; a control that breaks counts as not p
     }
 });
 
-test('a control that does not apply or only informs never turns the run red, and controls get the moment of the run before', async () => {
-    let received = null;
+test('a control that does not apply or only informs never turns the run red', async () => {
     const checks = [
         { id: 's', label: 'S', group: 'G', hint: 'no se usa', run: async () => ({ skip: true, value: 'Sin configurar' }) },
-        { id: 'i', label: 'I', group: 'G', run: async (connection, context) => { received = context; return { info: true, value: 'Cifra' }; } },
+        { id: 'i', label: 'I', group: 'G', run: async () => ({ info: true, value: 'Cifra' }) },
     ];
     const run = await new DailyControlService({ db: fakeDb({ rows: [{ last: '2026-11-28T10:00:00Z' }] }), checks, now: at('2026-11-29T10:00:00Z') }).run();
     assert.equal(run.ok, true);
     assert.deepEqual(run.results.map((r) => [r.status, r.value, r.hint]), [['skipped', 'Sin configurar', null], ['info', 'Cifra', null]]);
-    assert.equal(received.since.toISOString(), '2026-11-28T10:00:00.000Z');
-    // Without a run before: a day back.
-    await new DailyControlService({ db: fakeDb(), checks, now: at('2026-11-29T10:00:00Z') }).run();
-    assert.equal(received.since.toISOString(), '2026-11-28T10:00:00.000Z');
 });
 
 test('all controls passing is a green run, and a control that hangs is cut', async () => {

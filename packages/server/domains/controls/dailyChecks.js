@@ -300,16 +300,16 @@ const cashShiftDifferences = {
     id: 'cash_shift_differences',
     group: 'Cuentas y cajas',
     label: 'Los arqueos de caja cerraron sin diferencias',
-    hint: 'Revisá con quien cerró la caja a qué se debe la diferencia. Se muestran los cierres desde el control anterior.',
-    async run(db, { since }) {
+    hint: 'Revisá con quien cerró la caja a qué se debe la diferencia. Se muestran los cierres del último día.',
+    // A fixed day, not "since the run before": running the control again must not hide a difference.
+    async run(db) {
         const [rows] = await db.query(
             `SELECT cr.name AS register_name, cs.closed_at, cs.difference, u.name AS closed_by_name
              FROM cash_shifts cs
              LEFT JOIN cash_registers cr ON cr.id = cs.cash_register_id
              LEFT JOIN users u ON u.id = cs.closed_by
-             WHERE cs.status = 'closed' AND cs.closed_at >= ? AND ABS(cs.difference) >= 0.01
-             ORDER BY ABS(cs.difference) DESC LIMIT 10`,
-            [since]);
+             WHERE cs.status = 'closed' AND cs.closed_at >= NOW() - INTERVAL 1 DAY AND ABS(cs.difference) >= 0.01
+             ORDER BY ABS(cs.difference) DESC LIMIT 10`);
         return {
             ok: rows.length === 0,
             value: rows.length === 0 ? null : `${rows.length} ${rows.length === 1 ? 'cierre' : 'cierres'}`,
@@ -347,7 +347,7 @@ const arcaAlerts = {
         const parts = [
             alerts.conflicts ? `${alerts.conflicts} en conflicto` : null,
             alerts.unauthorized ? `${alerts.unauthorized} sin CAE` : null,
-            alerts.rejected ? `${alerts.rejected} rechazadas` : null,
+            alerts.rejected ? `${alerts.rejected} ${alerts.rejected === 1 ? 'rechazada' : 'rechazadas'}` : null,
             alerts.stuck ? `${alerts.stuck} esperando respuesta` : null,
         ].filter(Boolean);
         return {
@@ -480,12 +480,23 @@ const backupRecent = {
     id: 'backup_recent',
     group: 'Resguardo',
     label: 'Hay un respaldo de la base de las últimas 24 horas',
-    async run() {
-        // The backup script writes files and leaves no record in the database: nothing to read yet.
-        return { skip: true, value: 'Todavía no se puede controlar: los respaldos no dejan registro. Se resuelve al definir el servidor (etapa 1 del plan).' };
+    hint: 'Corré el respaldo de la base y guardá el archivo fuera del servidor. Si corre solo, avisá a quien mantiene el sistema: dejó de hacerse.',
+    // The backup script records each backup it finishes (migration 077, scripts/backup-database.js).
+    async run(db, { production = process.env.NODE_ENV === 'production' } = {}) {
+        const last = await one(db, 'SELECT finished_at, TIMESTAMPDIFF(HOUR, finished_at, NOW()) AS hours FROM backup_runs ORDER BY finished_at DESC LIMIT 1');
+        if (!last.finished_at) {
+            // A database nobody works on yet (a test or a rehearsal) has no backups to miss.
+            return production
+                ? { ok: false, value: 'Nunca se registró un respaldo' }
+                : { skip: true, value: 'Todavía no se registró ningún respaldo de esta base.' };
+        }
+        const hours = num(last.hours);
+        return {
+            ok: hours < 24,
+            value: hours < 24 ? `Último: ${day(last.finished_at)}` : `El último es del ${day(last.finished_at)} (hace ${Math.floor(hours / 24)} ${Math.floor(hours / 24) === 1 ? 'día' : 'días'})`,
+        };
     },
 };
-
 export const DAILY_CHECKS = Object.freeze([
     inventoryValuation, goodsToInvoice, creditNotesToReceive, journalBalanced,
     stockNonNegative, stockMatchesMovements, reservationsMatchAllocations,

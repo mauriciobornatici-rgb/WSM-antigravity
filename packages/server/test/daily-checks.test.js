@@ -15,8 +15,6 @@ function fakeDb({ figure = 0, list = [] } = {}) {
     };
 }
 
-const context = { since: new Date('2026-11-28T00:00:00Z') };
-
 test('each control has an id, a label in Spanish and a group, and ids do not repeat', () => {
     const ids = DAILY_CHECKS.map((check) => check.id);
     assert.equal(new Set(ids).size, ids.length);
@@ -29,7 +27,7 @@ test('each control has an id, a label in Spanish and a group, and ids do not rep
 test('with nothing out of place no control is red, and none writes', async () => {
     for (const check of DAILY_CHECKS) {
         const db = fakeDb();
-        const found = await check.run(db, context);
+        const found = await check.run(db);
         assert.ok(found.ok === true || found.skip === true || found.info === true, `${check.id}: ${JSON.stringify(found)}`);
         assert.ok(db.queries.every((sql) => /^\s*(SELECT|WITH)/i.test(sql)), `${check.id} only reads`);
     }
@@ -47,7 +45,7 @@ test('with figures that do not match and rows to show, the controls that compare
     const red = [];
     for (const check of DAILY_CHECKS) {
         // Every figure is 7: ledgers and subledgers agree, counts are above zero.
-        const found = await check.run(fakeDb({ figure: 7, list: [problem] }), context);
+        const found = await check.run(fakeDb({ figure: 7, list: [problem] }));
         if (found.ok === false) {
             red.push(check.id);
             assert.ok(found.value, `${check.id} says how much`);
@@ -62,8 +60,8 @@ test('with figures that do not match and rows to show, the controls that compare
 test('rows with missing names still read as a sentence, with one row or several', async () => {
     for (const check of DAILY_CHECKS) {
         // Figure 1: singular wording. Empty rows: every fallback text.
-        const one = await check.run(fakeDb({ figure: 1, list: [{ difference: 30 }] }), context);
-        const many = await check.run(fakeDb({ figure: 7, list: [{}, { status: 'received' }] }), context);
+        const one = await check.run(fakeDb({ figure: 1, list: [{ difference: 30 }] }));
+        const many = await check.run(fakeDb({ figure: 7, list: [{}, { status: 'received' }] }));
         for (const found of [one, many]) {
             for (const line of found.detail || []) {
                 assert.equal(typeof line, 'string');
@@ -77,23 +75,23 @@ test('the online shop: not connected does not apply, connected but down is red',
     const byId = (id) => DAILY_CHECKS.find((check) => check.id === id);
     const settings = (row) => ({ async query() { return [[row]]; } });
     for (const id of ['tiendanube_webhooks', 'tiendanube_stock']) {
-        assert.equal((await byId(id).run(settings({}), context)).skip, true, id);
-        assert.equal((await byId(id).run(settings({ tiendanube_store_id: 1 }), context)).skip, true, id);
+        assert.equal((await byId(id).run(settings({}))).skip, true, id);
+        assert.equal((await byId(id).run(settings({ tiendanube_store_id: 1 }))).skip, true, id);
     }
-    const down = await byId('tiendanube_webhooks').run(settings({ tiendanube_store_id: 1, tiendanube_access_token: 'x', tiendanube_connection_status: 'error' }), context);
+    const down = await byId('tiendanube_webhooks').run(settings({ tiendanube_store_id: 1, tiendanube_access_token: 'x', tiendanube_connection_status: 'error' }));
     assert.equal(down.ok, false);
     assert.match(down.hint, /conectar/);
     // Connected with nothing pending.
     const quiet = { async query(sql) { return [[String(sql).includes('company_settings') ? { tiendanube_store_id: 1, tiendanube_access_token: 'x' } : {}]]; } };
-    assert.equal((await byId('tiendanube_webhooks').run(quiet, context)).ok, true);
-    assert.equal((await byId('tiendanube_stock').run(quiet, context)).ok, true);
+    assert.equal((await byId('tiendanube_webhooks').run(quiet)).ok, true);
+    assert.equal((await byId('tiendanube_stock').run(quiet)).ok, true);
 });
 
 test('ARCA: configured with nothing pending is green, not configured does not apply', async () => {
     const arca = DAILY_CHECKS.find((check) => check.id === 'arca_alerts');
     const db = (settings) => ({ async query(sql) { return [[String(sql).includes('company_settings') ? settings : {}]]; } });
-    assert.equal((await arca.run(db({ arca_configured_at: '2026-01-01', billing_afip_crt: 'c', billing_afip_key: 'k' }), context)).ok, true);
-    assert.equal((await arca.run(db({}), context)).skip, true);
+    assert.equal((await arca.run(db({ arca_configured_at: '2026-01-01', billing_afip_crt: 'c', billing_afip_key: 'k' }))).ok, true);
+    assert.equal((await arca.run(db({}))).skip, true);
     // With alerts: the kind of document and what happened, never the customer.
     const alerts = {
         async query(sql) {
@@ -104,9 +102,9 @@ test('ARCA: configured with nothing pending is green, not configured does not ap
             return [[{ conflict: 1, stuck: 1, rejected: 1, unauthorized: 1 }]];
         },
     };
-    const found = await arca.run(alerts, context);
+    const found = await arca.run(alerts);
     assert.equal(found.ok, false);
-    assert.match(found.value, /en conflicto · 2 sin CAE · 2 rechazadas · 2 esperando/);
+    assert.match(found.value, /2 en conflicto · 2 sin CAE · 2 rechazadas · 2 esperando/);
     assert.match(found.detail[0], /Factura B 0003-00000012: conflicto con ARCA/);
     assert.match(found.detail[1], /Nota de crédito .*para revisar/);
     assert.doesNotMatch(found.detail.join(' '), /secreto/);
@@ -124,8 +122,20 @@ test('a ledger that differs from what it stands for is red with both figures', a
         },
     };
     for (const id of ['inventory_valuation', 'goods_to_invoice', 'credit_notes_to_receive', 'suppliers_ledger']) {
-        const found = await byId(id).run(db, context);
+        const found = await byId(id).run(db);
         assert.equal(found.ok, false, id);
         assert.match(found.value, /diferencia \$ 60,00/, id);
     }
+});
+
+test('the backup: recent is green, old is red, never is red only where people work', async () => {
+    const backup = DAILY_CHECKS.find((check) => check.id === 'backup_recent');
+    const db = (row) => ({ async query() { return [[row]]; } });
+    assert.equal((await backup.run(db({ finished_at: '2026-11-29T03:00:00', hours: 5 }))).ok, true);
+    const old = await backup.run(db({ finished_at: '2026-11-26T03:00:00', hours: 80 }));
+    assert.equal(old.ok, false);
+    assert.match(old.value, /hace 3 días/);
+    assert.match((await backup.run(db({ finished_at: '2026-11-28T03:00:00', hours: 30 }))).value, /hace 1 día\)/);
+    assert.equal((await backup.run(db(undefined), { production: false })).skip, true);
+    assert.equal((await backup.run(db(undefined), { production: true })).ok, false);
 });

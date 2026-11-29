@@ -34,6 +34,7 @@ import { useTheme } from "@/hooks/useTheme";
 import { CommandPalette } from "@/components/common/CommandPalette";
 import { hasPermission, PERMISSIONS, type Permission } from "@wsm/common";
 import { useQuery } from "@tanstack/react-query";
+import { controlsApi } from "@/services/controls";
 import { api } from "@/services/api";
 import { queryKeys } from "@/lib/queryKeys";
 import { useArcaAlerts } from "@/hooks/useArcaAlerts";
@@ -53,7 +54,17 @@ export default function AppLayout() {
     });
     // ADR-021: ARCA documents in conflict, stuck in verification, rejected or unauthorized, on "Facturación".
     const arcaAlerts = useArcaAlerts();
+    // Plan integral 1.5: the daily control tells in the menu how many controls need a look.
+    const canSeeDailyControl = hasPermission(user?.role, PERMISSIONS.TREASURY_READ);
+    const dailyControl = useQuery({
+        queryKey: ["controls", "latest"],
+        queryFn: () => controlsApi.getLatest(),
+        enabled: canSeeDailyControl,
+        refetchInterval: 10 * 60_000,
+        meta: { silentError: true },
+    });
     const badgeByHref: Record<string, number> = {
+        "/control": dailyControl.data?.run?.failed_count ?? 0,
         "/pos-exceptions": pendingPosExceptions.data?.length ?? 0,
         "/invoices": arcaAlertCount(arcaAlerts.data),
     };
