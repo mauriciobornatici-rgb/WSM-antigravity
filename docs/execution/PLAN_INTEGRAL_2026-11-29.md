@@ -259,21 +259,33 @@ Mientras tanto, no conviene sumar funciones contables nuevas en compras. La exce
 
 ## 9. Avance
 
-Rama `fix/etapa-0-poner-a-salvo`, apilada sobre el PR #13.
+Actualizado el 2026-11-29. Ramas, apiladas en este orden: PR #13 (`feat/nc-a-recibir`), PR #14 (`fix/etapa-0-poner-a-salvo`), PR #15 (`feat/071-correcciones-nc-proveedor`) y `feat/envios-y-devoluciones`, que reúne las tres.
 
 | Tarea | Estado | Nota |
 |---|---|---|
-| 0.1 | Pendiente | Necesita la autorización de merge del PR #13. Los 46 archivos sin commitear siguen en la copia principal. |
+| 0.1 | En parte | Todo el trabajo está commiteado y subido; no queda nada sin commitear. Falta la autorización de merge. |
 | 0.2 | Hecho | Se quitaron `tools/`, `scratch/` y `scripts/legacy/`. El pool se niega a conectar a un host remoto desde desarrollo. |
 | 0.3 | Pendiente | Lo hace el usuario: mover las credenciales de producción fuera de la máquina. |
 | 0.4 | Hecho | Límite por usuario con sesión (6.000 cada 15 minutos, configurable); por IP para el resto. |
 | 0.5 | Hecho | La imagen ya no lleva pruebas. En producción el servidor no migra al arrancar y se niega a iniciar con migraciones pendientes. Falta construir la imagen en el CI. |
-| 0.6 | Hecho | `npm run qa:simulation` y paso en el CI. La simulación ahora corta con código de error si un control falla. |
+| 0.6 | Hecho | `npm run qa:simulation` y paso en el CI, después de las pruebas de integración. El CI ahora corre en todos los PR, también los apilados. |
 | 0.7 | Hecho | Pedido inexistente responde 404 en español. |
-| 3.1 | En parte | La API rechaza una devolución sin venta salvo gerente o administrador, con motivo. Se quitaron los cuatro estados no tratados. Falta la búsqueda por factura, cliente o DNI. |
-| 3.2 | En parte | Registrar una devolución deja usuario y auditoría. Faltan las columnas propias (necesitan migración). |
-| 3.4 | En parte | Permiso nuevo `returns.approve` (gerente y administrador). Rechazar y anular, con motivo. Falta el estado "en revisión". |
+| 2.1 | Hecho | Migración 072: `carriers`, `shipments` y `shipment_events`, con un envío por cada pedido ya despachado. |
+| 2.2 | En parte | Estados del envío y cierre (entregado, devuelto al remitente, extraviado). El estado del pedido todavía no se deriva del envío. |
+| 2.3 | Hecho | Despachar un envío exige transportista y dirección; guarda localidad, provincia, código postal, bultos y quién despachó. |
+| 2.4 | Hecho | La entrega cierra el envío con quién recibió. Novedades con usuario, lugar y hora. |
+| 2.5 | Pendiente | Los envíos de Tiendanube siguen en su tabla. |
+| 2.6 | Hecho | Pantalla "Envíos": tablero con filtros, demorados resaltados, seguimiento con historial, enlace al transportista y alta de transportistas. Falta la revisión de UX. |
+| 2.7 | En parte | El filtro "Demorados" existe. Falta el aviso automático (va con el control diario). |
+| 3.1 | En parte | La API rechaza una devolución sin venta salvo gerente o administrador, con motivo. Se quitaron los cuatro destinos no tratados. Falta la búsqueda por factura, cliente o DNI. |
+| 3.2 | Hecho | Migración 073: quién recibió, cuándo y por dónde volvió. Falta enlazar el envío de vuelta. |
+| 3.3 | Hecho | Motivo y condición por producto, separados del destino. Falta el informe por motivo. |
+| 3.4 | En parte | Permiso `returns.approve` (gerente y administrador). Rechazar y anular, con motivo guardado. Falta el estado "en revisión". |
 | 4.1 | Hecho | Rol "Administración contable". |
 | 4.6 | Hecho | Libro IVA Ventas, libro diario y balance se exportan con la utilidad común. |
 
-Pendiente de autorización para seguir: las migraciones de las etapas 2 y 3 (transportistas, envíos, eventos, y columnas de devoluciones).
+Migraciones 071, 072 y 073: aplicadas solo en QA. Las bases locales (`wsm_sports_erp`, `wsm_simulacion`) siguen en la 069.
+
+Evidencia de `feat/envios-y-devoluciones`: validate 0 (1078 + 122); cobertura 96,37 / 90,28 / 94,41; `qa:integration` 162/162; smoke de permisos OK; E2E 6/6; simulación 175/175 corrida después de las pruebas de integración.
+
+Pendiente de revisión: las cuatro revisiones independientes de `CLAUDE.md` (integridad, seguridad, UX y auditoría externa) sobre envíos y devoluciones, y la prueba en el navegador.

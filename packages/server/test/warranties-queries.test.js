@@ -469,7 +469,7 @@ test('rejecting or annulling a pending return only changes its status and audits
     });
     const result = await returnsService.closeReturn('r', 'rejected', 'No es de esta tienda', 'u1');
     assert.deepEqual(result, { success: true, return_id: 'r', status: 'rejected' });
-    assert.deepEqual(calls.find(({ statement }) => statement.startsWith('UPDATE client_returns')).params, ['rejected', 'r']);
+    assert.deepEqual(calls.find(({ statement }) => statement.startsWith('UPDATE client_returns')).params, ['rejected', 'No es de esta tienda', 'r']);
     const audit = calls.find(({ statement }) => statement.includes('audit_logs'));
     assert.ok(audit, 'the decision is audited');
     assert.ok(!calls.some(({ statement }) => /inventory|credit_notes|journal/.test(statement)), 'no stock, note or entry is touched');
@@ -478,4 +478,30 @@ test('rejecting or annulling a pending return only changes its status and audits
     await assert.rejects(() => returnsService.closeReturn('r', 'cancelled', 'Error', 'u1'), (err) => err.statusCode === 409 && err.responseBody.error === 'return_not_pending');
     status = null;
     await assert.rejects(() => returnsService.closeReturn('r', 'cancelled', 'Error', 'u1'), (err) => err.statusCode === 404);
+});
+
+test('a return keeps who took it, how it came back, and why and how each product came back', async (t) => {
+    const calls = [];
+    mockPool(t, async (sql, params) => {
+        const statement = String(sql).replace(/\s+/g, ' ').trim();
+        calls.push({ statement, params });
+        if (statement.includes('SELECT id FROM orders')) return [[{ id: 'o' }]];
+        if (statement.includes('FROM order_items WHERE order_id')) return [[{ product_id: 'p', quantity: 2, unit_price: 20 }]];
+        if (statement.includes('AS total FROM client_return_items')) return [[{ total: 20 }]];
+        return [[]];
+    });
+    await returnsService.createReturn({
+        order_id: 'o', channel: 'shipment',
+        items: [{ product_id: 'p', quantity: 1, condition_status: 'supplier_rma', reason_code: 'defect', item_condition: 'damaged' }],
+    }, { userId: 'u7' });
+    const header = calls.find(({ statement }) => statement.includes('INSERT INTO client_returns'));
+    assert.deepEqual(header.params.slice(-2), ['u7', 'shipment']);
+    const items = calls.find(({ statement }) => statement.includes('INSERT INTO client_return_items'));
+    assert.deepEqual(items.params[0][0].slice(2), ['p', 1, 'supplier_rma', 20, 'defect', 'damaged']);
+
+    // At the counter by default; reason and condition are optional.
+    calls.length = 0;
+    await returnsService.createReturn({ order_id: 'o', items: [{ product_id: 'p', quantity: 1 }] });
+    assert.deepEqual(calls.find(({ statement }) => statement.includes('INSERT INTO client_returns')).params.slice(-2), [null, 'counter']);
+    assert.deepEqual(calls.find(({ statement }) => statement.includes('INSERT INTO client_return_items')).params[0][0].slice(4), ['sellable', 20, null, null]);
 });

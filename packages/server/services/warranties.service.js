@@ -363,9 +363,10 @@ class ReturnsService extends BaseService {
 
     async getReturns(filters = {}) {
         let query = `
-            SELECT r.*, c.name AS client_name, o.id AS order_number
+            SELECT r.*, c.name AS client_name, o.id AS order_number, ru.name AS received_by_name
             FROM client_returns r
             LEFT JOIN clients c ON r.client_id = c.id
+            LEFT JOIN users ru ON ru.id = r.received_by
             LEFT JOIN orders o ON r.order_id = o.id
             WHERE (r.deleted_at IS NULL)
         `;
@@ -545,10 +546,12 @@ class ReturnsService extends BaseService {
 
             const returnId = crypto.randomUUID();
             await conn.query(
-                `INSERT INTO client_returns (id, client_id, customer_name, order_id, reason, status, refund_shipping, created_at)
-                 VALUES (?, ?, ?, ?, ?, 'pending', ?, NOW())`,
+                // Plan integral 3.2: who took it at the shop, when, and how it came back.
+                `INSERT INTO client_returns (id, client_id, customer_name, order_id, reason, status, refund_shipping, created_at,
+                                             received_by, received_at, channel)
+                 VALUES (?, ?, ?, ?, ?, 'pending', ?, NOW(), ?, NOW(), ?)`,
                 [returnId, data.client_id || null, data.customer_name || null, data.order_id || null, data.reason || null,
-                    data.refund_shipping && data.order_id ? 1 : 0]
+                    data.refund_shipping && data.order_id ? 1 : 0, userId, data.channel || 'counter']
             );
 
             if (data.items && data.items.length > 0) {
@@ -559,10 +562,13 @@ class ReturnsService extends BaseService {
                     item.product_id,
                     item.quantity,
                     item.condition_status || 'sellable',
-                    unitPrices.get(item.product_id)
+                    unitPrices.get(item.product_id),
+                    // Plan integral 3.3: why it came back and in what state, apart from where it goes.
+                    item.reason_code || null,
+                    item.item_condition || null
                 ]);
                 await conn.query(
-                    `INSERT INTO client_return_items (id, return_id, product_id, quantity, condition_status, unit_price) VALUES ?`,
+                    `INSERT INTO client_return_items (id, return_id, product_id, quantity, condition_status, unit_price, reason_code, item_condition) VALUES ?`,
                     [values]
                 );
 
@@ -619,7 +625,7 @@ class ReturnsService extends BaseService {
                     message: 'Solo se puede rechazar o anular una devolución pendiente. Una aprobada se corrige con sus comprobantes.',
                 });
             }
-            await conn.query('UPDATE client_returns SET status = ? WHERE id = ?', [status, returnId]);
+            await conn.query('UPDATE client_returns SET status = ?, closed_reason = ? WHERE id = ?', [status, reason, returnId]);
             await auditService.log({
                 user_id: actorUserId,
                 action: status === 'rejected' ? 'REJECT_CLIENT_RETURN' : 'CANCEL_CLIENT_RETURN',

@@ -16,11 +16,13 @@ Objetivos del usuario: devoluciones trazadas (no hace falta seguir cada unidad v
 **Plan, hallazgos con evidencia y decisiones: [PLAN_INTEGRAL_2026-11-29](../../docs/execution/PLAN_INTEGRAL_2026-11-29.md).** Leelo antes de seguir.
 
 - Etapas: 0 poner a salvo, 1 base de operación, 2 envíos, 3 devoluciones, 4 contabilidad de uso diario, 5 salida a producción, 6 mantenimiento continuo.
-- **Avance 2026-11-29:** PR #14 (`fix/etapa-0-poner-a-salvo`, apilado sobre el #13, hecho en `.claude/worktrees/etapa0`). Hecho: 0.2, 0.4, 0.5, 0.6, 0.7, 4.1, 4.6 y parte de 3.1, 3.2 y 3.4. Detalle en la sección "Avance" del plan. Sin migraciones.
-  - Evidencia: validate 0 (1063 + 119); coverage 96,93/90,49/94,80; `qa:integration` 161/161; RBAC OK; E2E 6/6; simulación 171/171 ×2 sobre QA recreada.
-  - Corrección al análisis: el reintegro en efectivo ya existe en el servidor (pago de turno de tipo reintegro); le falta pantalla.
-- Próxima acción: etapas 2 y 3 (envíos y devoluciones), que necesitan migraciones.
-- Esperando al usuario: merge de los PR #13 y #14; autorización de las migraciones de envíos y devoluciones; hosting (1.1); transportistas (2.8); mover las credenciales de producción (0.3).
+- **Avance 2026-11-29** (detalle en la sección "Avance" del plan y en ADR-030):
+  - Nada queda sin commitear. Ramas subidas y apiladas: PR #13, PR #14 (etapa 0), PR #15 (trabajo del 17/11 con la migración 071) y `feat/envios-y-devoluciones`, que reúne las tres.
+  - Hecho: etapa 0 (salvo 0.3 y el merge), envíos (migración 072, servicio, pantalla "Envíos"), devoluciones (migración 073, permiso `returns.approve`, rechazar y anular, motivo y condición por producto), rol contable y exportaciones.
+  - Migraciones 071 a 073 solo en QA; las bases locales siguen en la 069.
+  - Evidencia: validate 0 (1078 + 122); coverage 96,37/90,28/94,41; `qa:integration` 162/162; RBAC OK; E2E 6/6; simulación 175/175 después de las pruebas de integración.
+- Próxima acción: revisiones independientes (integridad, seguridad, UX, auditoría) sobre envíos y devoluciones; después 2.5 (Tiendanube en el mismo modelo), 3.5 (reintegro con pantalla y cambio) y 1.5 (control diario).
+- Esperando al usuario: merge de los PR; aplicar 071 a 073 en las bases locales para probar en el navegador; hosting (1.1); transportistas (2.8); mover las credenciales de producción (0.3).
 ## Objetivo
 
 Endurecer la app (seguridad, confiabilidad, mantenibilidad, UX) con la capa Claude

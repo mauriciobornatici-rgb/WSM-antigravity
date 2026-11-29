@@ -136,3 +136,18 @@ export function mapCreditNoteRows(rows: GenericRow[]): CreditNoteRow[] {
         notes: typeof row.notes === "string" ? row.notes : undefined,
     }))
 }
+
+// Plan integral 3.3: por qué volvió cada producto y en qué estado.
+export const RETURN_REASONS = [
+    { value: "size", label: "Talle o medida" },
+    { value: "defect", label: "Falla o defecto" },
+    { value: "wrong_item", label: "No era lo que pidió" },
+    { value: "regret", label: "Se arrepintió" },
+    { value: "other", label: "Otro motivo" },
+] as const
+
+export const RETURN_ITEM_CONDITIONS = [
+    { value: "new", label: "Nuevo, sin uso" },
+    { value: "used", label: "Usado" },
+    { value: "damaged", label: "Dañado" },
+] as const

@@ -469,11 +469,15 @@ type ClientReturnCreateInput = {
     reason?: string;
     /** Bonificar el envío cobrado (solo tiene efecto si la devolución tiene pedido). */
     refund_shipping?: boolean;
+    /** Cómo volvió: al mostrador o por envío. */
+    channel?: "counter" | "shipment";
     items?: Array<{
         product_id: string;
         quantity: number;
         condition_status?: string;
         unit_price?: number;
+        reason_code?: string;
+        item_condition?: string;
     }>;
 };
 

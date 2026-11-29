@@ -712,6 +712,8 @@ export const clientReturnDecisionSchema = z.object({
 });
 
 export const clientReturnCreateSchema = z.object({
+  // How it came back: at the shop counter, or sent by the customer.
+  channel: z.enum(['counter', 'shipment']).optional(),
   client_id: optionalUuidSchema,
   customer_name: z.string().nullable().optional(),
   order_id: optionalUuidSchema,
@@ -723,6 +725,9 @@ export const clientReturnCreateSchema = z.object({
       // Where the unit goes: back to stock, to the supplier, written off, or not taken back.
       // (Other values used to be accepted and silently booked as a loss.)
       condition_status: z.enum(['sellable', 'loss', 'supplier_rma', 'rejected']).optional(),
+      // Why this product came back, and the state it came back in.
+      reason_code: z.enum(['size', 'defect', 'wrong_item', 'regret', 'other']).optional(),
+      item_condition: z.enum(['new', 'used', 'damaged']).optional(),
       unit_price: z.coerce.number().min(0).optional(),
     })
   ).min(1).optional(),

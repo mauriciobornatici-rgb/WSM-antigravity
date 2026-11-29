@@ -15,7 +15,7 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { QueryErrorBanner, QueryLoadingState } from "./QueryStates"
-import { mapClientReturnRows, returnStatusLabel } from "./helpers"
+import { mapClientReturnRows, returnStatusLabel, RETURN_ITEM_CONDITIONS, RETURN_REASONS } from "./helpers"
 import type { ClientReturnRow, ReturnFormItem, OrderReturnSourceItem } from "@/types/returns"
 import type { Client } from "@/types"
 import { useAuth } from "@/context/AuthContext"
@@ -31,6 +31,7 @@ export function ReturnsTab() {
     const [clientId, setClientId] = useState("")
     const [orderId, setOrderId] = useState("")
     const [reason, setReason] = useState("")
+    const [channel, setChannel] = useState<"counter" | "shipment">("counter")
     const [refundShipping, setRefundShipping] = useState(false)
     const [returnItems, setReturnItems] = useState<ReturnFormItem[]>([])
 
@@ -87,6 +88,10 @@ export function ReturnsTab() {
     const loading = returnsQuery.isLoading || clientsQuery.isLoading || ordersQuery.isLoading
     const hasLoadError = returnsQuery.isError || clientsQuery.isError || ordersQuery.isError
 
+    function updateReturnItem(index: number, patch: Partial<ReturnFormItem>) {
+        setReturnItems((current) => current.map((item, position) => (position === index ? { ...item, ...patch } : item)))
+    }
+
     function handleOrderChange(nextOrderId: string) {
         setOrderId(nextOrderId)
         setRefundShipping(false)
@@ -125,12 +130,15 @@ export function ReturnsTab() {
                 order_id: orderId,
                 customer_name: selectedClient?.name || "Consumidor final",
                 reason,
+                channel,
                 refund_shipping: refundShipping,
                 items: validItems.map((i) => ({
                     product_id: i.product_id,
                     quantity: i.quantity,
                     condition_status: i.condition_status,
                     unit_price: i.unit_price,
+                    ...(i.reason_code ? { reason_code: i.reason_code } : {}),
+                    ...(i.item_condition ? { item_condition: i.item_condition } : {}),
                 })),
             }
             if (clientId) payload.client_id = clientId
@@ -333,13 +341,27 @@ export function ReturnsTab() {
                                 </Select>
                             </div>
                         </div>
-                        <div className="space-y-2">
-                            <Label>Motivo general</Label>
-                            <Input
-                                value={reason}
-                                onChange={(event) => setReason(event.target.value)}
-                                placeholder="Ej: Cambio de talle, Defectuoso..."
-                            />
+                        <div className="grid gap-3 sm:grid-cols-2">
+                            <div className="space-y-2">
+                                <Label htmlFor="return-channel">Cómo volvió la mercadería</Label>
+                                <Select value={channel} onValueChange={(value) => setChannel(value as "counter" | "shipment")}>
+                                    <SelectTrigger id="return-channel" className="h-11 lg:h-9"><SelectValue /></SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="counter">La trajo al local</SelectItem>
+                                        <SelectItem value="shipment">La mandó por envío</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                            <div className="space-y-2">
+                                <Label htmlFor="return-notes">Observaciones</Label>
+                                <Input
+                                    id="return-notes"
+                                    className="h-11 lg:h-9"
+                                    value={reason}
+                                    onChange={(event) => setReason(event.target.value)}
+                                    placeholder="Lo que haga falta aclarar"
+                                />
+                            </div>
                         </div>
 
                         {orderId ? (
@@ -401,26 +423,44 @@ export function ReturnsTab() {
                                                 </div>
                                             </div>
                                             <div className="sm:col-span-5">
-                                                <Label className="text-xs text-muted-foreground block">Estado</Label>
+                                                <Label htmlFor={`return-destination-${index}`} className="text-xs text-muted-foreground block">A dónde va la unidad</Label>
                                                 <Select
                                                     value={item.condition_status}
-                                                    onValueChange={(val) => {
-                                                        const newItems = [...returnItems]
-                                                        const it = newItems[index]
-                                                        if (it) {
-                                                            it.condition_status = val
-                                                            setReturnItems(newItems)
-                                                        }
-                                                    }}
+                                                    onValueChange={(val) => updateReturnItem(index, { condition_status: val })}
                                                 >
-                                                    <SelectTrigger className="h-8">
+                                                    <SelectTrigger id={`return-destination-${index}`} className="h-11 lg:h-8">
                                                         <SelectValue />
                                                     </SelectTrigger>
                                                     <SelectContent>
-                                                        <SelectItem value="sellable">Reingreso a Stock</SelectItem>
+                                                        <SelectItem value="sellable">Vuelve al stock</SelectItem>
+                                                        <SelectItem value="supplier_rma">Se manda al proveedor</SelectItem>
                                                         <SelectItem value="loss">Pérdida</SelectItem>
-                                                        <SelectItem value="supplier_rma">A proveedor</SelectItem>
-                                                        <SelectItem value="rejected">Rechazado sin garantía</SelectItem>
+                                                        <SelectItem value="rejected">No se acepta (sin garantía)</SelectItem>
+                                                    </SelectContent>
+                                                </Select>
+                                            </div>
+                                            {/* Plan integral 3.3: por qué volvió y cómo volvió, aparte de a dónde va. */}
+                                            <div className="sm:col-span-6">
+                                                <Label htmlFor={`return-reason-${index}`} className="text-xs text-muted-foreground block">Por qué lo devuelve</Label>
+                                                <Select value={item.reason_code || "none"} onValueChange={(val) => updateReturnItem(index, { reason_code: val === "none" ? "" : val })}>
+                                                    <SelectTrigger id={`return-reason-${index}`} className="h-11 lg:h-8">
+                                                        <SelectValue />
+                                                    </SelectTrigger>
+                                                    <SelectContent>
+                                                        <SelectItem value="none">Sin indicar</SelectItem>
+                                                        {RETURN_REASONS.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
+                                                    </SelectContent>
+                                                </Select>
+                                            </div>
+                                            <div className="sm:col-span-6">
+                                                <Label htmlFor={`return-condition-${index}`} className="text-xs text-muted-foreground block">Cómo volvió</Label>
+                                                <Select value={item.item_condition || "none"} onValueChange={(val) => updateReturnItem(index, { item_condition: val === "none" ? "" : val })}>
+                                                    <SelectTrigger id={`return-condition-${index}`} className="h-11 lg:h-8">
+                                                        <SelectValue />
+                                                    </SelectTrigger>
+                                                    <SelectContent>
+                                                        <SelectItem value="none">Sin indicar</SelectItem>
+                                                        {RETURN_ITEM_CONDITIONS.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
                                                     </SelectContent>
                                                 </Select>
                                             </div>

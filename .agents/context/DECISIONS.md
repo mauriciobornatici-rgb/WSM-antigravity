@@ -80,6 +80,28 @@ Este registro documenta las decisiones estructurales y de arquitectura que condi
 - **DB remota:** en desarrollo el servidor rechaza un `DB_HOST` no local salvo `ALLOW_REMOTE_DB=true`.
 - **Migraciones nuevas:** permitidas, probadas únicamente en `wsm_qa` (127.0.0.1:33308); las históricas no se editan.
 
+### ADR-030 — Envíos y devoluciones trazados (usuario, 2026-11-29)
+- **Origen:** el usuario fijó sus objetivos: devoluciones trazadas, envíos trazados con transportista y una aplicación confiable. No necesita seguir cada unidad vendida. Plan: `docs/execution/PLAN_INTEGRAL_2026-11-29.md`.
+- **Envíos (migración 072):**
+  - tablas `carriers`, `shipments` y `shipment_events`, sin FK (como la 060, la 067 y la 069);
+  - despachar un envío exige transportista activo y dirección; el retiro en el local no crea envío;
+  - un pedido tiene a lo sumo un envío en curso;
+  - novedades: en tránsito, en sucursal, en reparto, intento fallido, demorado, devuelto al remitente, extraviado;
+  - la entrega se registra desde el pedido (deja quién recibió) y cierra el envío;
+  - un envío entregado, devuelto al remitente o extraviado no admite más novedades;
+  - leer envíos va con `orders.read`; despachar, cargar novedades y transportistas, con `orders.dispatch`.
+- **Devoluciones (migración 073):**
+  - permiso nuevo `returns.approve` (gerente y administrador): aprobar, rechazar, anular y aceptar una devolución sin venta;
+  - el cajero registra y ya no aprueba;
+  - queda quién recibió, cuándo y por dónde volvió; por producto, el motivo y la condición, aparte del destino;
+  - rechazar o anular solo una devolución pendiente: no mueve stock ni dinero;
+  - el destino de la unidad es uno de cuatro (stock, proveedor, pérdida, no aceptada); cualquier otro se rechaza.
+- **Operación:**
+  - el pool de MySQL aplica el control de destino en cada uso;
+  - límite de peticiones por usuario con sesión;
+  - en producción, las migraciones son un paso propio y el servidor no arranca con migraciones pendientes;
+  - rol "Administración contable".
+- **Pendiente:** envíos de Tiendanube en el mismo modelo; estado del pedido derivado del envío; reintegro con pantalla y cambio por otro producto; garantías enlazadas a la venta; control diario.
 ### ADR-029 — Nota de crédito a recibir de proveedores (usuario y contadora, 2026-10-21)
 - **Origen:** pendientes de ADR-028. Respuestas del usuario: "1- si" (habilitar la cuenta transitoria) y "2- no" (la devolución sin remito sigue como está). Respuestas de la contadora: el ajuste de la transición "va entero" a 3.1.02.02 (ya era así); y las diferencias de precio del año en remitos anteriores a ADR-027 van "a donde el criterio técnico y las buenas prácticas acostumbren a asignarlo".
 - **Diferencias de precio de remitos anteriores a ADR-027 (contadora):**
