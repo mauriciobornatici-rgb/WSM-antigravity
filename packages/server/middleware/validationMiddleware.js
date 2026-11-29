@@ -334,6 +334,10 @@ export const zodSchemas = {
     clientReturnCreate: z.object({
         body: commonSchemas.clientReturnCreateSchema
     }),
+    carrierCreate: z.object({ body: commonSchemas.carrierSchema }),
+    carrierUpdate: z.object({ params: z.object({ id: commonSchemas.uuidSchema }), body: commonSchemas.carrierSchema }),
+    shipmentFilters: z.object({ query: commonSchemas.shipmentFiltersSchema.optional() }),
+    shipmentEvent: z.object({ params: z.object({ id: commonSchemas.uuidSchema }), body: commonSchemas.shipmentEventSchema }),
     clientReturnDecision: z.object({
         params: z.object({ id: commonSchemas.uuidSchema }),
         body: commonSchemas.clientReturnDecisionSchema

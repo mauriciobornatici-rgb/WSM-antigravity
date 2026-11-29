@@ -367,10 +367,26 @@ async function main() {
         await verifyStock('Pedido preparado descuenta físico', ctx.pids);
         const res = await q('SELECT COALESCE(SUM(reserved_quantity),0) r FROM inventory WHERE product_id IN (?)', [ctx.pids]);
         check('Reservas liberadas al preparar', Number(res[0].r), 0);
-        await call('PUT', `/api/orders/${ctx.orderId}/dispatch`, { shipping_method: 'delivery', tracking_number: `TRK-${RUN}`, estimated_delivery: new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 10) });
+        // Plan integral, etapa 2: un envío lleva su transportista.
+        try {
+            await call('PUT', `/api/orders/${ctx.orderId}/dispatch`, { shipping_method: 'delivery', tracking_number: 'X' }, { expect: 400 });
+            check('Despachar un envío sin transportista → 400', true, true);
+        } catch (e) { check('Despachar un envío sin transportista → 400', e.status, 400); }
+        ctx.carrier = await call('POST', '/api/carriers', { name: `Transporte Sim ${RUN}`, tracking_url_template: 'https://seguimiento.example/{code}' });
+        await call('PUT', `/api/orders/${ctx.orderId}/dispatch`, { carrier_id: ctx.carrier.id, city: 'Springfield', province: 'Buenos Aires', postal_code: '1000', shipping_method: 'delivery', tracking_number: `TRK-${RUN}`, estimated_delivery: new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 10) });
         const [d] = await q('SELECT status, tracking_number FROM orders WHERE id = ?', [ctx.orderId]);
         check('Despachado con número de seguimiento', [d.status, d.tracking_number], ['dispatched', `TRK-${RUN}`]);
+        const [shipmentRow] = await q('SELECT id, status, carrier_name, address_line, city FROM shipments WHERE order_id = ?', [ctx.orderId]);
+        check('El despacho crea el envío con transportista y destino', [shipmentRow?.status, shipmentRow?.carrier_name, shipmentRow?.address_line, shipmentRow?.city], ['dispatched', `Transporte Sim ${RUN}`, 'Av. Siempre Viva 742', 'Springfield']);
+        await call('POST', `/api/shipments/${shipmentRow.id}/events`, { status: 'in_transit', description: 'Salió de la planta', location: 'CABA' });
         await call('PUT', `/api/orders/${ctx.orderId}/deliver`, { recipient_name: 'Juan Pérez', recipient_dni: '30111222', delivery_notes: 'Entregado en mano' });
+        const shipment = await call('GET', `/api/shipments/${shipmentRow.id}`);
+        check('El envío termina entregado, con quién recibió y su historial', [shipment.status, shipment.received_by_name, shipment.events.map((e) => e.status), shipment.tracking_url],
+            ['delivered', 'Juan Pérez', ['dispatched', 'in_transit', 'delivered'], `https://seguimiento.example/TRK-${RUN}`]);
+        try {
+            await call('POST', `/api/shipments/${shipmentRow.id}/events`, { status: 'in_transit' }, { expect: 409 });
+            check('Un envío entregado no admite más novedades → 409', true, true);
+        } catch (e) { check('Un envío entregado no admite más novedades → 409', e.status, 409); }
         const [e] = await q('SELECT status FROM orders WHERE id = ?', [ctx.orderId]);
         check('Entregado', e.status, 'delivered');
         await verifyStock('Despacho/entrega no vuelven a descontar', ctx.pids);
@@ -456,18 +472,18 @@ async function main() {
         check('Autorizar NC de una factura sin CAE → 409 (no llega a ARCA)', unauth.status, 409);
 
         // ADR-014: el pago en efectivo al proveedor sale de la caja abierta, un solo registro
-        await call('POST', '/api/supplier-payments', { supplier_id: ctx.supplier.id, payments: [{ amount: 10000, payment_method: 'Efectivo' }] });
+        await call('POST', '/api/supplier-payments', { supplier_id: ctx.supplier.id, cash_register_id: ctx.register.id, payments: [{ amount: 10000, payment_method: 'Efectivo' }] });
         ctx.cashExpected -= 10000;
         check('Pago a proveedor en efectivo descuenta de la caja', await shiftExpected(), ctx.cashExpected);
         check('Saldo proveedor tras pago en efectivo', await supplierBalance(), 310300);
-        const tooBig = await call('POST', '/api/supplier-payments', { supplier_id: ctx.supplier.id, payments: [{ amount: 9999999, payment_method: 'Efectivo' }] }).catch((e) => e);
+        const tooBig = await call('POST', '/api/supplier-payments', { supplier_id: ctx.supplier.id, cash_register_id: ctx.register.id, payments: [{ amount: 9999999, payment_method: 'Efectivo' }] }).catch((e) => e);
         check('Pagar en efectivo más de lo que hay en caja → 409', tooBig.status, 409);
         const creditRefund = await call('POST', `/api/cash-shifts/${ctx.shift.id}/payments`, { amount: 10, payment_method: 'credit_account', type: 'refund' }).catch((e) => e);
         check('Reintegro "a cuenta corriente" → 400', creditRefund.status, 400);
 
         // ADR-015: "Caja 2" (tesorería) se alimenta desde la caja y paga proveedores
         const treasury0 = Number((await call('GET', '/api/treasury')).balance);
-        await call('POST', '/api/treasury/transfers', { idempotency_key: uuid(), from: 'drawer', to: 'treasury', amount: 20000, notes: 'Retiro a Caja 2' });
+        await call('POST', '/api/treasury/transfers', { idempotency_key: uuid(), from: 'drawer', to: 'treasury', cash_register_id: ctx.register.id, amount: 20000, notes: 'Retiro a Caja 2' });
         ctx.cashExpected -= 20000;
         check('Retiro de la caja a Caja 2 baja el arqueo', await shiftExpected(), ctx.cashExpected);
         const payKey = uuid();

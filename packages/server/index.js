@@ -25,6 +25,7 @@ import accountingRouter from './routes/accountingRoutes.js';
 import integrationRouter from './routes/integrationRoutes.js';
 import traceabilityRouter from './routes/traceabilityRoutes.js';
 import importRouter from './routes/importRoutes.js';
+import shippingRouter from './routes/shippingRoutes.js';
 import globalErrorHandler from './middleware/errorMiddleware.js';
 import { authenticateToken, authorizePermission } from './middleware/authMiddleware.js';
 import { PERMISSIONS } from '@wsm/common';
@@ -231,6 +232,7 @@ app.use('/api', authenticateToken, warrantiesRouter);
 app.use('/api', authenticateToken, dashboardRouter);
 app.use('/api', authenticateToken, traceabilityRouter);
 app.use('/api', authenticateToken, importRouter);
+app.use('/api', authenticateToken, shippingRouter);
 app.use('/api/accounting', authenticateToken, accountingRouter);
 
 // Serve static client bundle if built (staging/production container)

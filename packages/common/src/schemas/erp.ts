@@ -36,6 +36,47 @@ export const orderDispatchSchema = z.object({
   shipping_address: z.string().nullable().optional(),
   recipient_name: z.string().nullable().optional(),
   recipient_dni: z.string().nullable().optional(),
+  // Plan integral, etapa 2: a delivery says who carries it and where it goes.
+  carrier_id: optionalUuidSchema,
+  recipient_phone: z.string().max(60).nullable().optional(),
+  city: z.string().max(120).nullable().optional(),
+  province: z.string().max(120).nullable().optional(),
+  postal_code: z.string().max(20).nullable().optional(),
+  packages: z.coerce.number().int().min(1).max(999).optional(),
+  notes: z.string().max(1000).nullable().optional(),
+});
+
+export const carrierSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  // Where the carrier shows a shipment: {code} is replaced by the tracking code.
+  tracking_url_template: z.preprocess(
+    (value) => (value === '' ? null : value),
+    z.string().trim().url().max(500).refine((value) => value.includes('{code}'), {
+      message: 'La dirección de seguimiento tiene que incluir {code}',
+    }).nullable().optional()
+  ),
+  phone: z.string().max(60).nullable().optional(),
+  notes: z.string().max(500).nullable().optional(),
+  active: z.boolean().optional(),
+});
+
+export const shipmentFiltersSchema = z.object({
+  status: z.enum(['open', 'overdue', 'dispatched', 'in_transit', 'at_branch', 'out_for_delivery', 'delivery_failed',
+    'delayed', 'returned_to_sender', 'lost', 'delivered']).optional(),
+  carrier_id: optionalUuidSchema,
+  order_id: optionalUuidSchema,
+  direction: z.enum(['outbound', 'inbound']).optional(),
+  page: z.coerce.number().int().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(500).optional(),
+});
+
+// News of a shipment on its way. The delivery itself is recorded on the order (who received it).
+export const shipmentEventSchema = z.object({
+  status: z.enum(['in_transit', 'at_branch', 'out_for_delivery', 'delivery_failed', 'delayed', 'returned_to_sender', 'lost']),
+  description: z.string().trim().max(500).nullable().optional(),
+  location: z.string().trim().max(200).nullable().optional(),
+  occurred_at: z.string().datetime().nullable().optional(),
+  estimated_delivery: z.string().nullable().optional(),
 });
 
 export const orderDeliverSchema = z.object({

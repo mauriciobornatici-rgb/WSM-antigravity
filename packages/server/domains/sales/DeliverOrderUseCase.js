@@ -1,11 +1,13 @@
 import pool from '../../config/db.js';
 import auditService from '../../services/audit.service.js';
 import { businessError } from '../../utils/businessError.js';
+import defaultShipments from '../shipping/ShipmentService.js';
 
 export class DeliverOrderUseCase {
     constructor(dependencies = {}) {
         this.pool = dependencies.pool || pool;
         this.auditService = dependencies.auditService || auditService;
+        this.shipments = dependencies.shipments || defaultShipments;
         this.assertOrderTransition = dependencies.assertOrderTransition;
     }
 
@@ -31,6 +33,9 @@ export class DeliverOrderUseCase {
                     delivered_at = NOW()
                 WHERE id = ?
             `, [data.recipient_name || null, data.recipient_dni || null, data.delivery_notes || null, orderId]);
+
+            // The shipment on its way ends here, with who received it.
+            await this.shipments.markDelivered(connection, { orderId, data, userId });
 
             await this.auditService.log({
                 user_id: userId,

@@ -177,6 +177,8 @@ test('dispatchOrder preserves all delivery details for home shipping', async (t)
     const calls = [];
     mockPool(t, async (sql, params) => {
         calls.push({ sql: String(sql), params });
+        if (String(sql).includes('FROM carriers')) return [[{ id: 'c1', name: 'Andreani', active: 1 }]];
+        if (String(sql).includes('FROM shipments')) return [[]];
         if (String(sql).includes('FOR UPDATE')) return [[{ id: 'o-delivery', status: 'packed' }]];
         if (String(sql).startsWith('SELECT * FROM orders WHERE id = ?')) {
             return [[{ id: 'o-delivery', status: 'dispatched' }]];
@@ -194,9 +196,14 @@ test('dispatchOrder preserves all delivery details for home shipping', async (t)
         shipping_address: 'Calle 1',
         recipient_name: 'Ana',
         recipient_dni: '123',
+        carrier_id: 'c1',
     }, 'u-1');
 
     assert.equal(result.status, 'dispatched');
+    // Plan integral, etapa 2: the delivery leaves a shipment with its carrier and a first event.
+    const shipment = calls.find((call) => call.sql.includes('INSERT INTO shipments'));
+    assert.deepEqual(shipment.params.slice(1, 5), ['o-delivery', 'c1', 'Andreani', 'TRK-1']);
+    assert.ok(calls.some((call) => call.sql.includes('INSERT INTO shipment_events')));
     const update = calls.find((call) => call.sql.includes('UPDATE orders'));
     assert.deepEqual(update.params, [
         'dispatched', 'delivery', 'TRK-1', '2026-08-25', 'Calle 1', 'Ana', '123', 0, 'o-delivery'

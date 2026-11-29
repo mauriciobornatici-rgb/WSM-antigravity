@@ -176,8 +176,13 @@ async function run() {
     assertStep(packRes.status === 200, 'Order Transition to PACKED', `Status: packed`);
 
     // 8. Dispatch Order
+    // A delivery carries its carrier and destination (plan integral, etapa 2).
+    const carrierRes = await request('POST', '/api/carriers', warehouse, { name: `Transporte Smoke ${Date.now()}` });
+    assertStep(carrierRes.status === 201, 'Carrier Creation', carrierRes.body?.name || '');
     const dispatchRes = await request('PUT', `/api/orders/${orderId}/dispatch`, warehouse, {
         shipping_method: 'delivery',
+        carrier_id: carrierRes.body?.id,
+        shipping_address: 'Av. Smoke 123',
         tracking_number: `SMOKE-TRK-${Date.now()}`,
         recipient_name: client.name || 'Cliente Mostrador',
         recipient_dni: client.document_number || '30111222'
