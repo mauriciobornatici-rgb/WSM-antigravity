@@ -311,6 +311,49 @@ export class ShipmentService {
         }
     }
 
+    // ---- the claim to the carrier for a lost shipment (ADR-035) ----
+
+    /**
+     * Follows the claim: still open, recovered (with what the carrier paid) or dismissed. It
+     * only records the claim. The money a carrier pays is entered where it comes in (a cash or
+     * bank income): no entry is posted here.
+     */
+    async updateCarrierClaim(shipmentId, data, userId = null, ipAddress = null) {
+        const connection = await this.db.getConnection();
+        try {
+            await connection.beginTransaction();
+            const [rows] = await connection.query('SELECT id, status, carrier_claim_status FROM shipments WHERE id = ? FOR UPDATE', [shipmentId]);
+            const shipment = rows[0];
+            if (!shipment) throw businessError(404, { error: 'shipment_not_found', message: 'Envío no encontrado.' });
+            if (shipment.status !== 'lost' || !shipment.carrier_claim_status) {
+                throw businessError(409, { error: 'no_carrier_claim', message: 'Este envío no tiene un reclamo al transportista: primero dalo de baja como extraviado.' });
+            }
+            const amount = data.status === 'recovered' ? Number(data.amount || 0) : null;
+            if (data.status === 'recovered' && !(amount > 0)) {
+                throw businessError(400, { error: 'claim_amount_required', message: 'Indicá cuánto pagó el transportista.' });
+            }
+            await connection.query(
+                'UPDATE shipments SET carrier_claim_status = ?, carrier_claim_amount = ?, carrier_claim_notes = ?, carrier_claim_updated_at = NOW(), carrier_claim_updated_by = ? WHERE id = ?',
+                [data.status, amount, clean(data.notes), userId, shipmentId]
+            );
+            const text = { open: 'Reclamo al transportista: en gestión', recovered: `Reclamo al transportista: pagó $ ${Number(amount).toFixed(2)}`, dismissed: 'Reclamo al transportista: cerrado sin cobrar' }[data.status];
+            await this._insertEvent(connection, shipmentId, { status: 'lost', description: [text, clean(data.notes)].filter(Boolean).join('. '), userId });
+            await this.audit.log({
+                user_id: userId, action: 'CARRIER_CLAIM', entity_type: 'shipment', entity_id: shipmentId,
+                old_values: { carrier_claim_status: shipment.carrier_claim_status },
+                new_values: { carrier_claim_status: data.status, carrier_claim_amount: amount },
+                ip_address: ipAddress,
+            }, connection);
+            await connection.commit();
+            return { success: true, shipment_id: shipmentId, carrier_claim_status: data.status, carrier_claim_amount: amount };
+        } catch (error) {
+            await connection.rollback();
+            throw error;
+        } finally {
+            connection.release();
+        }
+    }
+
     // ---- reading ----
 
     async getShipments(filters = {}) {
@@ -318,6 +361,7 @@ export class ShipmentService {
         const params = [];
         if (filters.status === 'open') where.push("s.status NOT IN ('delivered', 'returned_to_sender', 'lost', 'cancelled')");
         else if (filters.status === 'overdue') where.push("s.status NOT IN ('delivered', 'returned_to_sender', 'lost', 'cancelled') AND s.estimated_delivery IS NOT NULL AND s.estimated_delivery < CURDATE()");
+        else if (filters.status === 'claims') where.push("s.carrier_claim_status = 'open'");
         else if (filters.status) { where.push('s.status = ?'); params.push(filters.status); }
         if (filters.carrier_id) { where.push('s.carrier_id = ?'); params.push(filters.carrier_id); }
         if (filters.order_id) { where.push('s.order_id = ?'); params.push(filters.order_id); }

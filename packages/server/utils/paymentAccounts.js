@@ -25,6 +25,9 @@ export const ACCOUNTS = Object.freeze({
     OTHER_INCOME: '4.2.01.01',
     COGS: '5.1.01.01',
     GENERAL_EXPENSES: '5.1.02.01',
+    // ADR-035: what a cash count misses or finds over, in accounts of their own.
+    CASH_SHORTAGES: '5.1.02.07',
+    CASH_SURPLUSES: '4.2.01.02',
     INVENTORY_LOSSES: '5.1.02.02',
     WARRANTY_COSTS: '5.1.02.03',
     BANK_FEES: '5.1.02.04',

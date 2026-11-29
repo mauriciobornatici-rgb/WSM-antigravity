@@ -123,6 +123,11 @@ class LostShipmentUseCase {
             // The order changed while the return was being made: say so instead of logging a write-off that did not close it.
             throw businessError(409, { error: 'order_changed', message: 'El pedido cambió mientras se daba de baja el envío. Actualizá la pantalla y revisá el pedido.' });
         }
+        // ADR-035 (usuario): written off as a loss, with the claim to the carrier being followed.
+        await connection.query(
+            "UPDATE shipments SET carrier_claim_status = 'open', carrier_claim_updated_at = NOW(), carrier_claim_updated_by = ? WHERE id = ? AND carrier_claim_status IS NULL",
+            [userId, shipmentId]
+        );
             await connection.query(
                 `INSERT INTO shipment_events (id, shipment_id, status, occurred_at, description, source, user_id)
                  VALUES (UUID(), ?, 'lost', NOW(), ?, 'system', ?)`,

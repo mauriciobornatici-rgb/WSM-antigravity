@@ -207,7 +207,9 @@ test('openShift defaults the opening balance to 0 and the actor to null without 
     const response = await runHandler(finance.openShift, { params: { id: 'r1' }, body: {} });
     assert.equal(response.body.success, true);
     const insert = tracked.calls.find((c) => c.statement.startsWith('INSERT INTO cash_shifts'));
-    assert.deepEqual(insert.params, [response.body.id, 'r1', null, 0, 0]);
+    // Last param: opening_difference (no previous close, so 0).
+    assert.deepEqual(insert.params, [response.body.id, 'r1', null, 0, 0, 0]);
+    assert.equal(response.body.opening_difference, 0);
     assert.equal(logs[0].data.user_id, null);
 });
 
@@ -241,6 +243,8 @@ test('closeShift treats a missing actual balance as 0 and records null notes and
         if (statement.startsWith('SELECT * FROM cash_shifts')) {
             return [[{ id: 's1', status: 'open', cash_register_id: 'r1', expected_balance: 50, opening_balance: 50 }]];
         }
+        // No role on the test user: the difference is checked against the approval limit.
+        if (statement.includes('FROM company_settings')) return [[{ approval_limit: 5000 }]];
         const balance = balanceRoute(statement, { opening: 50 });
         if (balance) return balance;
         return [{ affectedRows: 1 }];

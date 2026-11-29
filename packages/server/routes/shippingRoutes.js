@@ -20,5 +20,6 @@ router.get('/shipments', canRead, validate(schemas.shipmentFilters), controller.
 router.get('/shipments/:id', canRead, validate(schemas.idParam), controller.getShipment);
 router.post('/shipments/:id/events', canDispatch, validate(schemas.shipmentEvent), controller.addShipmentEvent);
 router.post('/shipments/:id/write-off', canApproveReturns, validate(schemas.idParam), controller.writeOffLostShipment);
+router.put('/shipments/:id/carrier-claim', canApproveReturns, validate(schemas.carrierClaim), controller.updateCarrierClaim);
 
 export default router;

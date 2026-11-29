@@ -4,7 +4,8 @@ import { AlertTriangle, ExternalLink, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { hasPermission, PERMISSIONS } from "@wsm/common";
 import { useAuth } from "@/context/AuthContext";
-import { showErrorToast } from "@/lib/errorHandling";
+import { getErrorMessage, showErrorToast } from "@/lib/errorHandling";
+import { formatMoney } from "@/lib/formatters";
 import {
     CLOSING_EVENT_STATUSES, PROBLEM_STATUSES, SHIPMENT_EVENT_OPTIONS, SHIPMENT_STATUS_LABEL, isShipmentOpen, shipmentDestination, shippingApi,
     type Carrier, type Shipment, type ShipmentEventStatus, type ShipmentFilter,
@@ -25,6 +26,7 @@ const FILTERS: Array<{ value: ShipmentFilter | "all"; label: string }> = [
     { value: "delivered", label: "Entregados" },
     { value: "returned_to_sender", label: "Devueltos al remitente" },
     { value: "lost", label: "Extraviados" },
+    { value: "claims", label: "Reclamos al transportista en gestión" },
     { value: "all", label: "Todos" },
 ];
 
@@ -393,7 +395,10 @@ function ShipmentDialog({ shipmentId, canDispatch, onClose, onChanged }: {
                             <section className="space-y-2 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm" aria-labelledby="shipment-lost">
                                 <h3 id="shipment-lost" className="font-semibold">Envío extraviado</h3>
                                 {shipment.order_status === "returned" ? (
-                                    <p>Ya se dio de baja: la mercadería quedó como pérdida y el cliente tiene su nota de crédito. Si hay que devolverle el dinero, hacelo desde Devoluciones con "Reintegrar".</p>
+                                    <>
+                                        <p>Ya se dio de baja: la mercadería quedó como pérdida y el cliente tiene su nota de crédito. Si hay que devolverle el dinero, hacelo desde Devoluciones con "Reintegrar".</p>
+                                        <CarrierClaim shipment={shipment} canEdit={canWriteOff} onChanged={() => { void queryClient.invalidateQueries({ queryKey: ["shipment", shipmentId] }); onChanged(); }} />
+                                    </>
                                 ) : canWriteOff ? (
                                     <>
                                         <p>Al darlo de baja, la mercadería queda como pérdida y al cliente se le acredita todo el pedido, envío incluido. Después podés reintegrarle el dinero desde Devoluciones. No se puede deshacer.</p>
@@ -463,6 +468,92 @@ function ShipmentDialog({ shipmentId, canDispatch, onClose, onChanged }: {
                 ) : null}
             </DialogContent>
         </Dialog>
+    );
+}
+
+const CLAIM_TEXT = {
+    open: "En gestión",
+    recovered: "El transportista pagó",
+    dismissed: "Cerrado sin cobrar",
+} as const;
+
+/** ADR-035: el reclamo al transportista por un envío extraviado ya dado de baja. */
+function CarrierClaim({ shipment, canEdit, onChanged }: { shipment: Shipment; canEdit: boolean; onChanged: () => void }) {
+    const [outcome, setOutcome] = useState<"recovered" | "dismissed">("recovered");
+    const [amount, setAmount] = useState("");
+    const [notes, setNotes] = useState("");
+    const [error, setError] = useState("");
+    const claimMutation = useMutation({
+        meta: { silentError: true },
+        mutationFn: (data: Parameters<typeof shippingApi.updateCarrierClaim>[1]) => shippingApi.updateCarrierClaim(shipment.id, data),
+        onSuccess: onChanged,
+    });
+    const status = shipment.carrier_claim_status;
+    if (!status) return null;
+
+    async function save(next: "open" | "recovered" | "dismissed") {
+        const value = Math.round(Number(amount.trim().replace(/\./g, "").replace(",", ".")) * 100) / 100;
+        if (next === "recovered" && !(value > 0)) {
+            setError("Indicá cuánto pagó el transportista, por ejemplo 15000,50.");
+            return;
+        }
+        setError("");
+        try {
+            await claimMutation.mutateAsync({ status: next, ...(next === "recovered" ? { amount: value } : {}), ...(notes.trim() ? { notes: notes.trim() } : {}) });
+            toast.success(next === "open" ? "Reclamo reabierto" : "Reclamo cerrado");
+            setAmount("");
+            setNotes("");
+        } catch (saveError) {
+            setError(getErrorMessage(saveError, "No se pudo guardar el reclamo."));
+        }
+    }
+
+    return (
+        <div className="space-y-2 border-t border-destructive/30 pt-2">
+            <p>
+                <strong>Reclamo al transportista:</strong> {CLAIM_TEXT[status]}
+                {status === "recovered" && shipment.carrier_claim_amount != null ? ` (${formatMoney(shipment.carrier_claim_amount)})` : ""}
+                {shipment.carrier_claim_notes ? `. ${shipment.carrier_claim_notes}` : ""}
+            </p>
+            {status === "recovered" ? (
+                <p className="text-xs text-muted-foreground">Lo que pagó el transportista se registra aparte, como ingreso en la caja o en el banco: acá solo queda anotado el reclamo.</p>
+            ) : null}
+            {canEdit && status === "open" ? (
+                <form className="grid gap-3 sm:grid-cols-2" noValidate onSubmit={(event) => { event.preventDefault(); void save(outcome); }}>
+                    <div className="space-y-1">
+                        <Label htmlFor="claim-outcome">Cómo terminó</Label>
+                        <Select value={outcome} onValueChange={(value) => { setOutcome(value as "recovered" | "dismissed"); setError(""); }}>
+                            <SelectTrigger id="claim-outcome" className="h-11 lg:h-9"><SelectValue /></SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="recovered">El transportista pagó</SelectItem>
+                                <SelectItem value="dismissed">No pagó: se cierra sin cobrar</SelectItem>
+                            </SelectContent>
+                        </Select>
+                    </div>
+                    {outcome === "recovered" ? (
+                        <div className="space-y-1">
+                            <Label htmlFor="claim-amount">Cuánto pagó *</Label>
+                            <Input id="claim-amount" className="h-11 lg:h-9" inputMode="decimal" value={amount} aria-required="true" aria-invalid={Boolean(error)} aria-describedby={error ? "claim-error" : undefined} onChange={(event) => { setAmount(event.target.value); setError(""); }} />
+                        </div>
+                    ) : null}
+                    <div className="space-y-1 sm:col-span-2">
+                        <Label htmlFor="claim-notes">Notas (número de reclamo, con quién se habló)</Label>
+                        <Input id="claim-notes" className="h-11 lg:h-9" value={notes} maxLength={500} onChange={(event) => setNotes(event.target.value)} />
+                    </div>
+                    {error ? <p id="claim-error" role="alert" className="text-sm text-destructive sm:col-span-2">{error}</p> : null}
+                    <div className="flex justify-end sm:col-span-2">
+                        <Button type="submit" variant="outline" className="h-11 lg:h-9" disabled={claimMutation.isPending}>
+                            {claimMutation.isPending ? "Guardando…" : "Cerrar el reclamo"}
+                        </Button>
+                    </div>
+                </form>
+            ) : null}
+            {canEdit && status !== "open" ? (
+                <div className="flex justify-end">
+                    <Button type="button" variant="outline" className="h-11 lg:h-9" disabled={claimMutation.isPending} onClick={() => void save("open")}>Reabrir el reclamo</Button>
+                </div>
+            ) : null}
+        </div>
     );
 }
 

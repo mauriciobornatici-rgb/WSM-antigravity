@@ -176,6 +176,21 @@ test('ADR-032: a lost shipment is written off as a loss and the customer is cred
     const [notes] = await pool.query("SELECT id, invoice_id FROM credit_notes WHERE reference_type = 'return' AND reference_id = ?", [result.return_id]);
     assert.equal(notes.length, 1);
     assert.equal(notes[0].invoice_id, invoice.id, 'the note corrects the invoice of the order');
+
+    // ADR-035: written off as a loss, with the claim to the carrier followed until it closes.
+    const claimOf = async () => (await shipmentService.getShipment(shipment.id)).carrier_claim_status;
+    assert.equal(await claimOf(), 'open');
+    assert.ok((await shipmentService.getShipments({ status: 'claims' })).some((row) => row.id === shipment.id));
+    await assert.rejects(
+        () => shipmentService.updateCarrierClaim(shipment.id, { status: 'recovered' }),
+        (err) => err.statusCode === 400 && err.responseBody.error === 'claim_amount_required'
+    );
+    await shipmentService.updateCarrierClaim(shipment.id, { status: 'recovered', amount: 200, notes: 'Reclamo 123' });
+    const claimed = await shipmentService.getShipment(shipment.id);
+    assert.deepEqual([claimed.carrier_claim_status, Number(claimed.carrier_claim_amount), claimed.carrier_claim_notes], ['recovered', 200, 'Reclamo 123']);
+    assert.ok(!(await shipmentService.getShipments({ status: 'claims' })).some((row) => row.id === shipment.id));
+    // The claim only records: the stock and the ledger of the write-off stay as they were.
+    assert.deepEqual(await stockOf(productId), { quantity: 8, reserved: 0 });
 });
 
 test('AUD-020: two write-offs of the same lost shipment at once credit the customer once', async () => {

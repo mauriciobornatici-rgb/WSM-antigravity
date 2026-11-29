@@ -63,7 +63,7 @@ export const carrierSchema = z.object({
 });
 
 export const shipmentFiltersSchema = z.object({
-  status: z.enum(['open', 'overdue', 'dispatched', 'in_transit', 'at_branch', 'out_for_delivery', 'delivery_failed',
+  status: z.enum(['open', 'overdue', 'claims', 'dispatched', 'in_transit', 'at_branch', 'out_for_delivery', 'delivery_failed',
     'delayed', 'returned_to_sender', 'lost', 'delivered', 'cancelled']).optional(),
   carrier_id: optionalUuidSchema,
   order_id: optionalUuidSchema,
@@ -87,6 +87,13 @@ export const shipmentEventSchema = z.object({
 }).refine((data) => !['delivery_failed', 'returned_to_sender', 'lost'].includes(data.status) || Boolean(data.description), {
   path: ['description'],
   message: 'Contá qué pasó con el envío.',
+});
+
+// ADR-035: the claim to the carrier for a lost shipment written off.
+export const carrierClaimSchema = z.object({
+  status: z.enum(['open', 'recovered', 'dismissed']),
+  amount: z.coerce.number().positive().max(999999999.99).optional(),
+  notes: z.string().trim().max(500).nullable().optional(),
 });
 
 export const orderDeliverSchema = z.object({

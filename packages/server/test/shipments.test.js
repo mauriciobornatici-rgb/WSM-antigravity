@@ -132,6 +132,52 @@ test('shipments are listed with filters, flagged when overdue and linked to the 
     assert.equal(detail.events.length, 1);
 });
 
+test('the claims filter lists only the claims to the carrier still open', async () => {
+    const connection = connectionWith(() => [[]]);
+    await serviceWith(connection).getShipments({ status: 'claims' });
+    assert.match(connection.calls[0].statement, /s\.carrier_claim_status = 'open'/);
+    assert.deepEqual(connection.calls[0].params, [100, 0]);
+});
+
+test('the claim to the carrier: only for a lost shipment with a claim; recovering needs the amount; it is audited', async () => {
+    const state = { shipment: { id: 's1', status: 'lost', carrier_claim_status: 'open' } };
+    const connection = connectionWith((statement) => (statement.startsWith('SELECT id, status, carrier_claim_status') ? [state.shipment ? [state.shipment] : []] : [[]]));
+    const audits = [];
+    const service = serviceWith(connection, audits);
+    const refused = (data, status, error) => assert.rejects(
+        () => service.updateCarrierClaim('s1', data, 'u1', '::1'),
+        (err) => err.statusCode === status && err.responseBody.error === error
+    );
+
+    state.shipment = null;
+    await refused({ status: 'dismissed' }, 404, 'shipment_not_found');
+    state.shipment = { id: 's1', status: 'in_transit', carrier_claim_status: 'open' };
+    await refused({ status: 'dismissed' }, 409, 'no_carrier_claim');
+    state.shipment = { id: 's1', status: 'lost', carrier_claim_status: null };
+    await refused({ status: 'dismissed' }, 409, 'no_carrier_claim');
+    state.shipment = { id: 's1', status: 'lost', carrier_claim_status: 'open' };
+    await refused({ status: 'recovered' }, 400, 'claim_amount_required');
+    await refused({ status: 'recovered', amount: 0 }, 400, 'claim_amount_required');
+    assert.equal(connection.calls.some(({ statement }) => statement.startsWith('UPDATE shipments')), false);
+    assert.equal(audits.length, 0);
+
+    const recovered = await service.updateCarrierClaim('s1', { status: 'recovered', amount: 1500, notes: ' Pagó por transferencia ' }, 'u1', '::1');
+    assert.deepEqual(recovered, { success: true, shipment_id: 's1', carrier_claim_status: 'recovered', carrier_claim_amount: 1500 });
+    const update = connection.calls.find(({ statement }) => statement.startsWith('UPDATE shipments'));
+    assert.deepEqual(update.params, ['recovered', 1500, 'Pagó por transferencia', 'u1', 's1']);
+    assert.ok(connection.calls.some(({ statement }) => statement.startsWith('INSERT INTO shipment_events')));
+    assert.equal(audits[0].action, 'CARRIER_CLAIM');
+    assert.deepEqual(audits[0].new_values, { carrier_claim_status: 'recovered', carrier_claim_amount: 1500 });
+
+    // Closing it without collecting keeps no amount, even if one was sent.
+    const dismissed = await service.updateCarrierClaim('s1', { status: 'dismissed', amount: 99 }, 'u1', '::1');
+    assert.equal(dismissed.carrier_claim_amount, null);
+    const second = connection.calls.filter(({ statement }) => statement.startsWith('UPDATE shipments')).at(-1);
+    assert.deepEqual(second.params, ['dismissed', null, null, 'u1', 's1']);
+    assert.ok(connection.calls.some(({ statement }) => statement === 'ROLLBACK'));
+    assert.equal(connection.calls.filter(({ statement }) => statement === 'COMMIT').length, 2);
+});
+
 test('a missing shipment is a 404', async () => {
     const service = serviceWith(connectionWith(() => [[]]));
     await assert.rejects(() => service.getShipment('nope'), (err) => err.statusCode === 404 && err.responseBody.error === 'shipment_not_found');

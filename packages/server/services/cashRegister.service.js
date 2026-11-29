@@ -29,6 +29,45 @@ async function postCashMovement(connection, { type, method, amount, referenceId,
     });
 }
 
+const roundMoney = (value) => Math.round(Number(value || 0) * 100) / 100;
+const DEFAULT_DIFFERENCE_LIMIT = 5000;
+
+/**
+ * ADR-035: a count that differs from what was expected by more than the limit of the business
+ * is not for a cashier alone. A manager, an administrator or whoever keeps the books does it.
+ */
+async function assertDifferenceAllowed(connection, difference, canApproveDifference) {
+    if (canApproveDifference || difference === 0) return;
+    const [settings] = await connection.query('SELECT cash_difference_approval_limit AS approval_limit FROM company_settings LIMIT 1');
+    // A business with no settings row yet gets the default of the column (migration 078).
+    const limit = Number(settings[0]?.approval_limit ?? DEFAULT_DIFFERENCE_LIMIT);
+    if (Math.abs(difference) > limit) {
+        throw businessError(409, {
+            error: 'difference_needs_approval',
+            message: `La diferencia con lo esperado es de $ ${Math.abs(difference).toFixed(2)} y supera el máximo de $ ${limit.toFixed(2)}. Contá de nuevo; si la diferencia es real, lo tiene que hacer un gerente, un administrador o quien lleva la contabilidad.`,
+            difference,
+            limit,
+        });
+    }
+}
+
+// What a count missed (negative) or found over, posted so the ledger's cash is the cash counted.
+async function postCountDifference(connection, { difference, referenceType, referenceId, moment }) {
+    const amount = Math.abs(difference);
+    const shortage = difference < 0;
+    const label = `${shortage ? 'Faltante' : 'Sobrante'} de caja ${moment}`;
+    return accountingService.createJournalEntryIfAny(connection, {
+        date: new Date(),
+        description: label,
+        reference_type: referenceType,
+        reference_id: referenceId,
+        lines: [
+            { account_code: shortage ? ACCOUNTS.CASH_SHORTAGES : ACCOUNTS.CASH, debit: amount, credit: 0, notes: label },
+            { account_code: shortage ? ACCOUNTS.CASH : ACCOUNTS.CASH_SURPLUSES, debit: 0, credit: amount, notes: label },
+        ],
+    });
+}
+
 class CashRegisterService {
     async listCashRegisters() {
         const [rows] = await pool.query(`
@@ -79,7 +118,7 @@ class CashRegisterService {
     }
 
     // The actor (`openedBy`) is always the authenticated user, never the request body.
-    async openShift(registerId, { openingBalance, openedBy, ipAddress }) {
+    async openShift(registerId, { openingBalance, openedBy, ipAddress, canApproveDifference = true }) {
         const connection = await pool.getConnection();
 
         try {
@@ -94,11 +133,25 @@ class CashRegisterService {
                 throw businessError(409, { error: 'already_open', message: 'La caja ya tiene un turno abierto' });
             }
 
+            // ADR-035 (usuario, 2026-11-29): the drawer opens with what the close before counted.
+            // Any other amount is cash that went missing, or appeared, between the two counts.
+            const [previous] = await connection.query(
+                "SELECT actual_balance FROM cash_shifts WHERE cash_register_id = ? AND status = 'closed' ORDER BY closed_at DESC, id LIMIT 1",
+                [registerId]
+            );
+            const openingDifference = previous.length > 0 && previous[0].actual_balance != null
+                ? roundMoney(Number(openingBalance || 0) - Number(previous[0].actual_balance))
+                : 0;
+            await assertDifferenceAllowed(connection, openingDifference, canApproveDifference);
+
             const shiftId = crypto.randomUUID();
             await connection.query(`
-            INSERT INTO cash_shifts (id, cash_register_id, opened_by, opening_balance, expected_balance, status)
-            VALUES (?, ?, ?, ?, ?, 'open')
-        `, [shiftId, registerId, openedBy, openingBalance || 0, openingBalance || 0]);
+            INSERT INTO cash_shifts (id, cash_register_id, opened_by, opening_balance, expected_balance, status, opening_difference)
+            VALUES (?, ?, ?, ?, ?, 'open', ?)
+        `, [shiftId, registerId, openedBy, openingBalance || 0, openingBalance || 0, openingDifference]);
+            const openingEntry = await postCountDifference(connection, {
+                difference: openingDifference, referenceType: 'cash_shift_open', referenceId: shiftId, moment: 'entre el cierre anterior y la apertura',
+            });
 
             await connection.query(
                 'UPDATE cash_registers SET status = "open", current_shift_id = ? WHERE id = ?',
@@ -114,12 +167,14 @@ class CashRegisterService {
                     cash_register_id: registerId,
                     opening_balance: openingBalance || 0,
                     opened_by: openedBy,
-                    status: 'open'
+                    status: 'open',
+                    opening_difference: openingDifference,
+                    difference_posted: Boolean(openingEntry)
                 },
                 ip_address: ipAddress
             }, connection);
             await connection.commit();
-            return { id: shiftId, success: true };
+            return { id: shiftId, success: true, opening_difference: openingDifference };
         } catch (err) {
             await connection.rollback();
             throw err;
@@ -129,7 +184,7 @@ class CashRegisterService {
     }
 
     // The actor (`closedBy`) is always the authenticated user, never the request body.
-    async closeShift(shiftId, { actualBalance, notes, closedBy, ipAddress, canCloseOthers = true }) {
+    async closeShift(shiftId, { actualBalance, notes, closedBy, ipAddress, canCloseOthers = true, canApproveDifference = true }) {
         const connection = await pool.getConnection();
 
         try {
@@ -155,7 +210,8 @@ class CashRegisterService {
             const summary = await calculateShiftExpectedBalance(connection, shiftId);
             const expectedBalance = summary.expected_balance;
             const actualBalanceNumber = Number(actualBalance || 0);
-            const difference = Math.round((actualBalanceNumber - expectedBalance) * 100) / 100;
+            const difference = roundMoney(actualBalanceNumber - expectedBalance);
+            await assertDifferenceAllowed(connection, difference, canApproveDifference);
 
             await connection.query(`
             UPDATE cash_shifts
@@ -176,18 +232,8 @@ class CashRegisterService {
 
             // ADR-034 (usuario, 2026-11-29): what the count missed or found over is posted when
             // the shift closes, so the ledger's cash is the cash that was counted.
-            const amount = Math.abs(difference);
-            const shortage = difference < 0;
-            const label = `${shortage ? 'Faltante' : 'Sobrante'} de caja al cerrar el turno`;
-            const journalEntry = await accountingService.createJournalEntryIfAny(connection, {
-                date: new Date(),
-                description: label,
-                reference_type: 'cash_shift_close',
-                reference_id: shiftId,
-                lines: [
-                    { account_code: shortage ? ACCOUNTS.GENERAL_EXPENSES : ACCOUNTS.CASH, debit: amount, credit: 0, notes: label },
-                    { account_code: shortage ? ACCOUNTS.CASH : ACCOUNTS.OTHER_INCOME, debit: 0, credit: amount, notes: label },
-                ],
+            const journalEntry = await postCountDifference(connection, {
+                difference, referenceType: 'cash_shift_close', referenceId: shiftId, moment: 'al cerrar el turno',
             });
 
             await auditService.log({

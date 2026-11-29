@@ -304,8 +304,8 @@ const cashShiftsStale = {
 const cashShiftDifferences = {
     id: 'cash_shift_differences',
     group: 'Cuentas y cajas',
-    label: 'Los arqueos de caja cerraron sin diferencias',
-    hint: 'Preguntale a quien cerró la caja a qué se debe la diferencia. La diferencia ya quedó anotada en la contabilidad al cerrar. Acá se ven los cierres del último día.',
+    label: 'Las cajas abrieron y cerraron sin diferencias',
+    hint: 'Preguntale a quien abrió o cerró la caja a qué se debe la diferencia. Ya quedó anotada en la contabilidad como faltante o sobrante de caja. Acá se ven las del último día.',
     // A fixed window, not "since the run before": running the control again must not hide a
     // difference. 26 hours, because the daily run comes every 24 to 25.
     async run(db) {
@@ -316,13 +316,25 @@ const cashShiftDifferences = {
              LEFT JOIN users u ON u.id = cs.closed_by
              WHERE cs.status = 'closed' AND cs.closed_at >= NOW() - INTERVAL 26 HOUR AND ABS(cs.difference) >= 0.01
              ORDER BY ABS(cs.difference) DESC LIMIT 10`);
+        // ADR-035: a shift opened with another amount than the close before counted.
+        const [openings] = await db.query(
+            `SELECT cr.name AS register_name, cs.opened_at, cs.opening_difference, u.name AS opened_by_name
+             FROM cash_shifts cs
+             LEFT JOIN cash_registers cr ON cr.id = cs.cash_register_id
+             LEFT JOIN users u ON u.id = cs.opened_by
+             WHERE cs.opened_at >= NOW() - INTERVAL 26 HOUR AND ABS(COALESCE(cs.opening_difference, 0)) >= 0.01
+             ORDER BY ABS(cs.opening_difference) DESC LIMIT 10`);
+        const total = rows.length + openings.length;
         return {
-            ok: rows.length === 0,
-            value: rows.length === 0 ? null : `${rows.length} ${rows.length === 1 ? 'cierre' : 'cierres'}`,
-            detail: rows.map((row) => {
+            ok: total === 0,
+            value: total === 0 ? null : `${total} ${total === 1 ? 'diferencia' : 'diferencias'}`,
+            detail: [...rows.map((row) => {
                 const difference = num(row.difference);
-                return `${row.register_name || 'Caja'}, ${day(row.closed_at)}: ${difference < 0 ? 'faltaron' : 'sobraron'} ${money(Math.abs(difference))}${row.closed_by_name ? ` (cerró ${row.closed_by_name})` : ''}`;
-            }),
+                return `${row.register_name || 'Caja'}, ${day(row.closed_at)}: ${difference < 0 ? 'faltaron' : 'sobraron'} ${money(Math.abs(difference))} al cerrar${row.closed_by_name ? ` (cerró ${row.closed_by_name})` : ''}`;
+            }), ...openings.map((row) => {
+                const difference = num(row.opening_difference);
+                return `${row.register_name || 'Caja'}, ${day(row.opened_at)}: se abrió con ${money(Math.abs(difference))} ${difference < 0 ? 'menos' : 'más'} de lo contado en el cierre anterior${row.opened_by_name ? ` (abrió ${row.opened_by_name})` : ''}`;
+            })],
         };
     },
 };
@@ -494,6 +506,24 @@ const shipmentsLostUnresolved = {
     },
 };
 
+const carrierClaimsOpen = {
+    id: 'carrier_claims_open',
+    group: 'Envíos',
+    label: 'Reclamos a transportistas por envíos extraviados',
+    // ADR-035: the loss is already written off. The claim is followed here until it closes.
+    async run(db) {
+        const [rows] = await db.query(
+            `SELECT s.recipient_name, s.carrier_name, s.tracking_code, s.carrier_claim_updated_at
+             FROM shipments s WHERE s.carrier_claim_status = 'open'
+             ORDER BY s.carrier_claim_updated_at LIMIT 10`);
+        return {
+            info: true,
+            value: rows.length === 0 ? 'Ninguno en gestión' : `${rows.length} en gestión`,
+            detail: rows.map((row) => `${row.carrier_name || 'Transportista sin indicar'}${row.tracking_code ? ` (${row.tracking_code})` : ''}, envío de ${row.recipient_name || 'cliente sin nombre'}: en gestión desde el ${day(row.carrier_claim_updated_at)}`),
+        };
+    },
+};
+
 // ---- 12: backups ----
 
 const backupRecent = {
@@ -522,6 +552,6 @@ export const DAILY_CHECKS = Object.freeze([
     stockNonNegative, stockMatchesMovements, reservationsMatchAllocations,
     clientsLedger, suppliersLedger, cashShiftsStale, cashShiftDifferences,
     arcaAlerts, tiendanubeWebhooks, tiendanubeStock,
-    shipmentsOverdue, shipmentsLostUnresolved,
+    shipmentsOverdue, shipmentsLostUnresolved, carrierClaimsOpen,
     backupRecent,
 ]);

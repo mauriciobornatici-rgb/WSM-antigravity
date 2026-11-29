@@ -192,6 +192,8 @@ test('openShift inserts the shift, updates the register, audits, and commits', a
         if (statement === 'SELECT * FROM cash_registers WHERE id = ? FOR UPDATE') {
             return [[{ id: 'register-1', status: 'closed' }]];
         }
+        // No previous close: nothing to compare the opening count with.
+        if (statement.startsWith('SELECT actual_balance FROM cash_shifts')) return [[]];
         if (statement.startsWith('INSERT INTO cash_shifts')) return [{ affectedRows: 1 }];
         if (statement === 'UPDATE cash_registers SET status = "open", current_shift_id = ? WHERE id = ?') {
             return [{ affectedRows: 1 }];
@@ -221,6 +223,86 @@ test('openShift inserts the shift, updates the register, audits, and commits', a
     assert.equal(auditCall.executor, tracked.connection);
     assert.equal(auditCall.data.action, 'OPEN_SHIFT');
     assert.equal(auditCall.data.new_values.opening_balance, 1250);
+    assert.equal(auditCall.data.new_values.opening_difference, 0);
+    assert.equal(auditCall.data.new_values.difference_posted, false);
+    assert.equal(response.body.opening_difference, 0);
+});
+
+function openShiftWithPreviousClose(actualBalance, limit) {
+    return createTrackedConnection((statement) => {
+        if (statement === 'SELECT * FROM cash_registers WHERE id = ? FOR UPDATE') {
+            return [[{ id: 'register-1', status: 'closed' }]];
+        }
+        if (statement.startsWith('SELECT actual_balance FROM cash_shifts')) return [[{ actual_balance: actualBalance }]];
+        if (statement.includes('FROM company_settings')) return [[{ approval_limit: limit }]];
+        if (statement.startsWith('INSERT INTO cash_shifts')) return [{ affectedRows: 1 }];
+        if (statement.startsWith('UPDATE cash_registers')) return [{ affectedRows: 1 }];
+        return unexpectedSql(statement);
+    });
+}
+
+test('openShift posts the difference with the previous close as a shortage within the limit', async (t) => {
+    let auditCall;
+    const tracked = openShiftWithPreviousClose(1000, 5000);
+    installPool(t, tracked);
+    installAudit(t, async (data) => {
+        auditCall = data;
+    });
+    const { default: accountingService } = await import('../services/accounting.service.js');
+    const posted = t.mock.method(accountingService, 'createJournalEntryIfAny', async () => ({ id: 'entry-1' }));
+
+    const response = await runHandler(openShift, {
+        params: { id: 'register-1' },
+        body: { opening_balance: 900 },
+        user: { id: 'user-1' }
+    });
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.opening_difference, -100);
+    const insert = tracked.calls.find(({ statement }) => statement.startsWith('INSERT INTO cash_shifts'));
+    assert.equal(insert.params.at(-1), -100);
+    const [postedOn, entry] = posted.mock.calls[0].arguments;
+    assert.equal(postedOn, tracked.connection);
+    assert.deepEqual([entry.reference_type, entry.reference_id], ['cash_shift_open', response.body.id]);
+    assert.deepEqual(entry.lines.map((line) => [line.account_code, line.debit, line.credit]), [['5.1.02.07', 100, 0], ['1.1.01.01', 0, 100]]);
+    assert.equal(auditCall.new_values.opening_difference, -100);
+    assert.equal(auditCall.new_values.difference_posted, true);
+    assert.deepEqual(tracked.counts(), { begin: 1, commit: 1, rollback: 0, release: 1 });
+});
+
+test('openShift posts a surplus against the previous close to the surplus account', async (t) => {
+    const tracked = openShiftWithPreviousClose(1000, 5000);
+    installPool(t, tracked);
+    installAudit(t, async () => {});
+    const { default: accountingService } = await import('../services/accounting.service.js');
+    const posted = t.mock.method(accountingService, 'createJournalEntryIfAny', async () => ({ id: 'entry-2' }));
+
+    const response = await runHandler(openShift, {
+        params: { id: 'register-1' },
+        body: { opening_balance: 1030 },
+        user: { id: 'user-1' }
+    });
+
+    assert.equal(response.body.opening_difference, 30);
+    const [, entry] = posted.mock.calls[0].arguments;
+    assert.deepEqual(entry.lines.map((line) => [line.account_code, line.debit, line.credit]), [['1.1.01.01', 30, 0], ['4.2.01.02', 0, 30]]);
+});
+
+test('openShift above the limit without permission answers 409 and rolls back', async (t) => {
+    const tracked = openShiftWithPreviousClose(1000, 50);
+    installPool(t, tracked);
+    installAudit(t, async () => {});
+
+    const response = await runHandler(openShift, {
+        params: { id: 'register-1' },
+        body: { opening_balance: 900 },
+        user: { id: 'user-1' }
+    });
+
+    assert.equal(response.status, 409);
+    assert.equal(response.body.error, 'difference_needs_approval');
+    assert.deepEqual(tracked.counts(), { begin: 1, commit: 0, rollback: 1, release: 1 });
+    assert.equal(tracked.calls.some(({ statement }) => statement.startsWith('INSERT')), false);
 });
 
 test('closeShift rolls back and returns 404 when the shift does not exist', async (t) => {
@@ -278,6 +360,8 @@ test('closeShift calculates the expected balance, records the difference, audits
         if (statement === 'SELECT opening_balance FROM cash_shifts WHERE id = ? LIMIT 1') {
             return [[{ opening_balance: 100 }]];
         }
+        // The test user has no role: the difference is checked against the approval limit.
+        if (statement.includes('FROM company_settings')) return [[{ approval_limit: 5000 }]];
         if (statement.startsWith("UPDATE cash_shifts SET status = 'closed'")) return [{ affectedRows: 1 }];
         if (statement === 'UPDATE cash_registers SET status = "closed", current_shift_id = NULL WHERE id = ?') {
             return [{ affectedRows: 1 }];
@@ -288,7 +372,7 @@ test('closeShift calculates the expected balance, records the difference, audits
     installAudit(t, async (data, executor) => {
         auditCall = { data, executor };
     });
-    // ADR-034: the shortage is posted in the same transaction (Gastos generales / Caja).
+    // ADR-034/035: the shortage is posted in the same transaction (Faltantes de caja / Caja).
     const { default: accountingService } = await import('../services/accounting.service.js');
     const posted = t.mock.method(accountingService, 'createJournalEntryIfAny', async () => ({ id: 'entry-1' }));
 
@@ -312,8 +396,37 @@ test('closeShift calculates the expected balance, records the difference, audits
     const [postedOn, entry] = posted.mock.calls[0].arguments;
     assert.equal(postedOn, tracked.connection);
     assert.deepEqual([entry.reference_type, entry.reference_id], ['cash_shift_close', 'shift-1']);
-    assert.deepEqual(entry.lines.map((line) => [line.account_code, line.debit, line.credit]), [['5.1.02.01', 5, 0], ['1.1.01.01', 0, 5]]);
+    assert.deepEqual(entry.lines.map((line) => [line.account_code, line.debit, line.credit]), [['5.1.02.07', 5, 0], ['1.1.01.01', 0, 5]]);
     assert.deepEqual(tracked.counts(), { begin: 1, commit: 1, rollback: 0, release: 1 });
+});
+
+test('closeShift above the limit without permission answers 409 and rolls back', async (t) => {
+    const tracked = createTrackedConnection((statement) => {
+        if (statement === 'SELECT * FROM cash_shifts WHERE id = ? FOR UPDATE') {
+            return [[{ id: 'shift-1', status: 'open', cash_register_id: 'register-1', expected_balance: 100, opening_balance: 100 }]];
+        }
+        if (statement.startsWith('SELECT COALESCE(SUM(') && statement.includes('FROM shift_payments')) {
+            return [[{ inflow: 0, outflow: 0 }]];
+        }
+        if (statement === 'SELECT opening_balance FROM cash_shifts WHERE id = ? LIMIT 1') {
+            return [[{ opening_balance: 100 }]];
+        }
+        if (statement.includes('FROM company_settings')) return [[{ approval_limit: 50 }]];
+        return unexpectedSql(statement);
+    });
+    installPool(t, tracked);
+    installAudit(t, async () => {});
+
+    const response = await runHandler(closeShift, {
+        params: { id: 'shift-1' },
+        body: { actual_balance: 20 },
+        user: { id: 'user-1' }
+    });
+
+    assert.equal(response.status, 409);
+    assert.equal(response.body.error, 'difference_needs_approval');
+    assert.deepEqual(tracked.counts(), { begin: 1, commit: 0, rollback: 1, release: 1 });
+    assert.equal(tracked.calls.some(({ statement }) => statement.startsWith('UPDATE')), false);
 });
 
 test('addShiftPayment rolls back and returns 404 when the shift is closed or absent', async (t) => {
