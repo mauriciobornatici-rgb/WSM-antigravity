@@ -16,6 +16,7 @@ const Dashboard = lazy(() => import("@/pages/Dashboard"));
 const InventoryPage = lazy(() => import("@/pages/Inventory"));
 const PickingPage = lazy(() => import("@/pages/Picking"));
 const ShipmentsPage = lazy(() => import("@/pages/Shipments"));
+const DailyControlPage = lazy(() => import("@/pages/DailyControl"));
 const StockControlPage = lazy(() => import("@/pages/StockControl"));
 const POSPage = lazy(() => import("@/pages/POS"));
 const OrdersPage = lazy(() => import("@/pages/Orders"));
@@ -97,6 +98,15 @@ function App() {
                     element={
                       <ProtectedRoute permission={PERMISSIONS.INVENTORY_MANAGE}>
                         <InventoryPage />
+                      </ProtectedRoute>
+                    }
+                  />
+
+                  <Route
+                    path="/control"
+                    element={
+                      <ProtectedRoute permission={PERMISSIONS.TREASURY_READ}>
+                        <DailyControlPage />
                       </ProtectedRoute>
                     }
                   />

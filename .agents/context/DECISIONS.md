@@ -80,6 +80,22 @@ Este registro documenta las decisiones estructurales y de arquitectura que condi
 - **DB remota:** en desarrollo el servidor rechaza un `DB_HOST` no local salvo `ALLOW_REMOTE_DB=true`.
 - **Migraciones nuevas:** permitidas, probadas únicamente en `wsm_qa` (127.0.0.1:33308); las históricas no se editan.
 
+### ADR-033 — Control diario (coordinador por delegación del usuario, 2026-11-29)
+- **Origen:** plan integral 1.5. Los controles ya existían como scripts sueltos; ahora corren solos una vez por día y se ven en la pantalla "Control diario".
+- **Cómo corre:**
+  - el servidor pregunta cada hora y corre el control cuando el último tiene más de un día; también se corre a mano ("Controlar ahora", permiso `accounting.manage`);
+  - lo ven administrador, gerente y administración contable (`treasury.read`);
+  - cada control solo lee, en su propia conexión con una foto consistente de la base y un límite de 25 segundos;
+  - lo único que escribe es el historial (`control_runs`, migración 076).
+- **Estados:** bien, para revisar, no se pudo controlar, sin controlar (no aplica todavía) e informativo. El control está en verde cuando nada está "para revisar" ni "no se pudo controlar".
+- **Controles (17):** inventario contable contra stock valuado; mercadería recibida sin facturar; notas de crédito a recibir; asientos balanceados; stock negativo o sobrerreservado; stock contra movimientos; reservas contra pedidos pendientes; cuenta Proveedores contra saldos; cajas abiertas hace más de un día; diferencias de arqueo; facturas sin CAE y conflictos con ARCA; avisos de Tiendanube; publicación de stock en Tiendanube; envíos con la fecha estimada vencida; envíos extraviados sin dar de baja.
+- **Límites conocidos:**
+  - **Clientes:** la cuenta Clientes no es igual a la suma de saldos de clientes por cómo está armado el sistema (ventas en cuenta corriente sin facturar, anticipos, facturas a consumidor final). Se muestra como informativo hasta probar la identidad exacta.
+  - **Respaldo:** el script de respaldo no deja registro en la base, así que queda "sin controlar". Se resuelve con el servidor (etapa 1): una tabla que el respaldo actualice.
+  - **Inventario contable:** no se controla hasta correr la transición de valuación (ADR-027) en esa base.
+  - **Diferencias de arqueo:** el cierre de caja no asienta el faltante o sobrante. Pendiente de decisión con quien lleva la contabilidad.
+  - Con más de un servidor, dos podrían correr el control a la vez.
+  - En producción, "stock contra movimientos" y "Proveedores" pueden dar rojo por datos anteriores a las reparaciones pendientes.
 ### ADR-032 — Decisiones del usuario sobre AUD-019 (usuario, 2026-11-29)
 - **Envío extraviado ("como pérdida y devolución al cliente o nota de crédito"):**
   - un gerente o administrador lo da de baja desde Envíos (`POST /api/shipments/:id/write-off`, permiso `returns.approve`);

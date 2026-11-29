@@ -1,0 +1,131 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DAILY_CHECKS } from '../domains/controls/dailyChecks.js';
+
+// A database where every figure asked for is the given one and every list has the given rows.
+function fakeDb({ figure = 0, list = [] } = {}) {
+    const row = new Proxy({}, { get: (_target, key) => (typeof key === 'string' ? figure : undefined) });
+    return {
+        queries: [],
+        async query(sql) {
+            this.queries.push(String(sql));
+            const isList = /LIMIT 10|LIMIT 100/.test(String(sql));
+            return [isList ? list : [row]];
+        },
+    };
+}
+
+const context = { since: new Date('2026-11-28T00:00:00Z') };
+
+test('each control has an id, a label in Spanish and a group, and ids do not repeat', () => {
+    const ids = DAILY_CHECKS.map((check) => check.id);
+    assert.equal(new Set(ids).size, ids.length);
+    for (const check of DAILY_CHECKS) {
+        assert.match(check.id, /^[a-z_]+$/);
+        assert.ok(check.label.length > 10 && check.group.length > 3, check.id);
+    }
+});
+
+test('with nothing out of place no control is red, and none writes', async () => {
+    for (const check of DAILY_CHECKS) {
+        const db = fakeDb();
+        const found = await check.run(db, context);
+        assert.ok(found.ok === true || found.skip === true || found.info === true, `${check.id}: ${JSON.stringify(found)}`);
+        assert.ok(db.queries.every((sql) => /^\s*(SELECT|WITH)/i.test(sql)), `${check.id} only reads`);
+    }
+});
+
+test('with figures that do not match and rows to show, the controls that compare turn red and say what they found', async () => {
+    const problem = {
+        sku: 'SKU-1', name: 'Producto', quantity: -2, reserved_quantity: 5, location: 'Depósito', stock: 3, movements: 1, allocated: 0,
+        entry_number: 10, date: '2026-11-01', total_debit: 100, total_credit: 90, remito_number: 'R-1', pending: 50,
+        invoice_number: 'F-1', supplier: 'Proveedor', credit_expected_amount: 100, applied: 40, account_balance: 10,
+        register_name: 'Caja 1', opened_at: '2026-11-20', opened_by_name: 'Ana', closed_at: '2026-11-28', difference: -50, closed_by_name: 'Ana',
+        event: 'order/created', status: 'failed', error: 'timeout', created_at: '2026-11-27',
+        recipient_name: 'Cliente', carrier_name: 'Transporte', tracking_code: 'T-1', estimated_delivery: '2026-11-20', order_id: 'abcdef123456', updated_at: '2026-11-25',
+    };
+    const red = [];
+    for (const check of DAILY_CHECKS) {
+        // Every figure is 7: ledgers and subledgers agree, counts are above zero.
+        const found = await check.run(fakeDb({ figure: 7, list: [problem] }), context);
+        if (found.ok === false) {
+            red.push(check.id);
+            assert.ok(found.value, `${check.id} says how much`);
+        }
+    }
+    for (const id of ['journal_balanced', 'stock_non_negative', 'stock_matches_movements', 'reservations_match_allocations',
+        'cash_shifts_stale', 'cash_shift_differences', 'tiendanube_webhooks', 'tiendanube_stock', 'shipments_overdue', 'shipments_lost_unresolved']) {
+        assert.ok(red.includes(id), `${id} should be red`);
+    }
+});
+
+test('rows with missing names still read as a sentence, with one row or several', async () => {
+    for (const check of DAILY_CHECKS) {
+        // Figure 1: singular wording. Empty rows: every fallback text.
+        const one = await check.run(fakeDb({ figure: 1, list: [{ difference: 30 }] }), context);
+        const many = await check.run(fakeDb({ figure: 7, list: [{}, { status: 'received' }] }), context);
+        for (const found of [one, many]) {
+            for (const line of found.detail || []) {
+                assert.equal(typeof line, 'string');
+                assert.doesNotMatch(line, /undefined|null|NaN/, `${check.id}: ${line}`);
+            }
+        }
+    }
+});
+
+test('the online shop: not connected does not apply, connected but down is red', async () => {
+    const byId = (id) => DAILY_CHECKS.find((check) => check.id === id);
+    const settings = (row) => ({ async query() { return [[row]]; } });
+    for (const id of ['tiendanube_webhooks', 'tiendanube_stock']) {
+        assert.equal((await byId(id).run(settings({}), context)).skip, true, id);
+        assert.equal((await byId(id).run(settings({ tiendanube_store_id: 1 }), context)).skip, true, id);
+    }
+    const down = await byId('tiendanube_webhooks').run(settings({ tiendanube_store_id: 1, tiendanube_access_token: 'x', tiendanube_connection_status: 'error' }), context);
+    assert.equal(down.ok, false);
+    assert.match(down.hint, /conectar/);
+    // Connected with nothing pending.
+    const quiet = { async query(sql) { return [[String(sql).includes('company_settings') ? { tiendanube_store_id: 1, tiendanube_access_token: 'x' } : {}]]; } };
+    assert.equal((await byId('tiendanube_webhooks').run(quiet, context)).ok, true);
+    assert.equal((await byId('tiendanube_stock').run(quiet, context)).ok, true);
+});
+
+test('ARCA: configured with nothing pending is green, not configured does not apply', async () => {
+    const arca = DAILY_CHECKS.find((check) => check.id === 'arca_alerts');
+    const db = (settings) => ({ async query(sql) { return [[String(sql).includes('company_settings') ? settings : {}]]; } });
+    assert.equal((await arca.run(db({ arca_configured_at: '2026-01-01', billing_afip_crt: 'c', billing_afip_key: 'k' }), context)).ok, true);
+    assert.equal((await arca.run(db({}), context)).skip, true);
+    // With alerts: the kind of document and what happened, never the customer.
+    const alerts = {
+        async query(sql) {
+            const text = String(sql);
+            if (text.includes('company_settings')) return [[{ arca_configured_at: '2026-01-01' }]];
+            if (text.includes("'invoice' AS document_kind")) return [[{ document_kind: 'invoice', letter: 'B', point_of_sale: 3, number: 12, alert: 'conflict', customer: 'Cliente secreto', amount: 10 }]];
+            if (text.includes("'credit_note' AS document_kind")) return [[{ document_kind: 'credit_note', alert: 'otro' }]];
+            return [[{ conflict: 1, stuck: 1, rejected: 1, unauthorized: 1 }]];
+        },
+    };
+    const found = await arca.run(alerts, context);
+    assert.equal(found.ok, false);
+    assert.match(found.value, /en conflicto · 2 sin CAE · 2 rechazadas · 2 esperando/);
+    assert.match(found.detail[0], /Factura B 0003-00000012: conflicto con ARCA/);
+    assert.match(found.detail[1], /Nota de crédito .*para revisar/);
+    assert.doesNotMatch(found.detail.join(' '), /secreto/);
+});
+
+test('a ledger that differs from what it stands for is red with both figures', async () => {
+    const byId = (id) => DAILY_CHECKS.find((check) => check.id === id);
+    // The ledger balance answers 100; every other figure answers 40.
+    const db = {
+        async query(sql) {
+            const text = String(sql);
+            if (/LIMIT 10/.test(text)) return [[]];
+            if (text.includes('FROM journal_entry_lines WHERE account_code')) return [[{ balance: 100 }]];
+            return [[{ value: 40, total: 40, since: '2026-01-01' }]];
+        },
+    };
+    for (const id of ['inventory_valuation', 'goods_to_invoice', 'credit_notes_to_receive', 'suppliers_ledger']) {
+        const found = await byId(id).run(db, context);
+        assert.equal(found.ok, false, id);
+        assert.match(found.value, /diferencia \$ 60,00/, id);
+    }
+});

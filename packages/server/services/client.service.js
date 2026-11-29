@@ -9,7 +9,7 @@ const NOT_FOUND = { error: 'not_found', message: 'Cliente no encontrado' };
 const DUPLICATE_TAX_ID = { error: 'duplicate_tax_id', message: 'Ya existe un cliente con ese RUC/CI/CUIT' };
 const BUSY = { error: 'busy', message: 'Otro usuario está guardando un cliente con ese CUIT: reintentá en unos segundos.' };
 
-const CLIENT_BALANCE_JOINS = `
+export const CLIENT_BALANCE_JOINS = `
     LEFT JOIN (
         SELECT client_id, COALESCE(SUM(total_amount), 0) AS total_invoiced
         FROM invoices
@@ -73,7 +73,7 @@ const CLIENT_BALANCE_JOINS = `
     ) ord ON ord.client_id = c.id
 `;
 
-const CLIENT_BALANCE_SQL = `
+export const CLIENT_BALANCE_SQL = `
     ROUND(
         COALESCE(inv.total_invoiced, 0)
         + COALESCE(ord.total_uninvoiced_credit, 0)

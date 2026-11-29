@@ -286,8 +286,15 @@ test('startServer boots after a successful init, schedules background workers, a
         workerCalls.push({ pending: service });
         if (failNext) throw new Error('webhook boom');
     };
+    const { default: dailyControl } = await import('../domains/controls/DailyControlService.js');
+    const previousRunIfDue = dailyControl.runIfDue;
+    dailyControl.runIfDue = async (hours) => {
+        workerCalls.push({ control: hours });
+        if (failNext) throw new Error('control boom');
+    };
     t.after(() => {
         globalThis.setInterval = realSetInterval;
+        dailyControl.runIfDue = previousRunIfDue;
         tiendaNubeService.processFailedSyncs = previousFailed;
         tiendaNubeService.processPendingWebhookEvents = previousPending;
         tiendaNubeService.reconcileStock = previousReconcile;
@@ -305,7 +312,7 @@ test('startServer boots after a successful init, schedules background workers, a
 
     // Workers: failed syncs every 5 min, stock reconciliation every 20 s (full every hour, ADR-019),
     // ARCA recovery every 2 min (ADR-020), webhook recovery every minute; all unref'd.
-    assert.deepEqual(timers.map((timer) => timer.ms), [5 * 60 * 1000, 20 * 1000, 60 * 60 * 1000, 24 * 60 * 60 * 1000, 2 * 60 * 1000, 60 * 1000]);
+    assert.deepEqual(timers.map((timer) => timer.ms), [5 * 60 * 1000, 20 * 1000, 60 * 60 * 1000, 24 * 60 * 60 * 1000, 2 * 60 * 1000, 60 * 1000, 60 * 60 * 1000]);
     assert.ok(timers.every((timer) => timer.unrefCalls === 1));
     for (const timer of timers) timer.fn();
     assert.equal(workerCalls[0], 'failed');
@@ -314,6 +321,8 @@ test('startServer boots after a successful init, schedules background workers, a
     assert.deepEqual(workerCalls[3], { reconcile: { full: true, force: true } });
     assert.deepEqual(workerCalls[4], { recovery: [invoiceArcaAdapter, creditNoteArcaAdapter] });
     assert.equal(workerCalls[5].pending, salesService);
+    // Plan integral 1.5: the daily control is asked every hour and runs when a day passed.
+    assert.deepEqual(workerCalls[6], { control: 24 });
 
     failNext = true;
     for (const timer of timers) timer.fn();
@@ -324,12 +333,13 @@ test('startServer boots after a successful init, schedules background workers, a
     assert.ok(logs.error.some(([label]) => label === '[TiendaNube Stock] Error:'));
     assert.ok(logs.error.some(([label]) => label === '[TiendaNube Stock] Error en la conciliación completa:'));
     assert.ok(logs.error.some(([label]) => label === '[TiendaNube Stock] Error en la publicación diaria:'));
+    assert.ok(logs.error.some(([label]) => label === '[Control diario] Error:'));
 
     // Graceful shutdown stops the workers and the HTTP server.
     const clearedBefore = timers.length;
     await shutdown('SIGINT');
     assert.equal(server.listening, false);
-    assert.equal(clearedBefore, 6);
+    assert.equal(clearedBefore, 7);
     const events = logs.log.map(([line]) => { try { return JSON.parse(line).event; } catch { return null; } });
     assert.ok(events.includes('shutdown_started'));
     assert.ok(events.includes('shutdown_completed'));

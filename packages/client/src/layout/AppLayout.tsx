@@ -28,6 +28,7 @@ import {
     ScanLine,
     LogOut,
     ShieldAlert,
+    ShieldCheck,
 } from "lucide-react";
 import { useTheme } from "@/hooks/useTheme";
 import { CommandPalette } from "@/components/common/CommandPalette";
@@ -104,6 +105,7 @@ export default function AppLayout() {
                 { name: "Cobranzas", href: "/collections", icon: FileText, permission: PERMISSIONS.COLLECTIONS_MANAGE },
                 { name: "Pagos Proveedores", href: "/supplier-payments", icon: CreditCard, permission: PERMISSIONS.SUPPLIER_PAYMENTS_MANAGE },
                 { name: "Cuentas Corrientes", href: "/current-accounts", icon: Wallet, permission: PERMISSIONS.COLLECTIONS_MANAGE },
+                { name: "Control diario", href: "/control", icon: ShieldCheck, permission: PERMISSIONS.TREASURY_READ },
                 { name: "Contabilidad", href: "/accounting", icon: FileText, permission: PERMISSIONS.ACCOUNTING_MANAGE },
                 { name: "Configuración", href: "/settings", icon: Settings, permission: PERMISSIONS.SETTINGS_MANAGE },
             ]
