@@ -1,5 +1,44 @@
 # Evidencia de revisión — WSM SportsERP
 
+## AUD-019 — 2026-11-29 — ADR-030 y ADR-031 (envíos, devoluciones, etapa 0): `guardian-integridad`, `revisor-seguridad`, `revisor-ux` y `auditor-externo`
+
+Revisión del incremento ya mergeado (`2ec598c..1fdf711`, PR #13 y #16). Veredicto del auditor: **con reservas**. Seguridad: nada explotable alto. Cada hallazgo se verificó en el código antes de corregirlo; las correcciones van en la rama `feat/reintegros-y-envios-tiendanube`.
+
+**Corregido**
+- **El envío no seguía al pedido** (guardián medio 3, auditor H1): un cambio de estado a mano o informado por Tiendanube despachaba, entregaba o anulaba sin tocar el envío.
+  - `transitionOrderStatus` ahora llama a `ShipmentService.syncWithOrderStatus`: crea el envío si el canal informa el despacho, lo cierra como entregado o lo cierra como anulado (estado nuevo `cancelled`).
+  - Un pedido con envío ya no se puede pasar a "despachado" con un cambio de estado común (409 `dispatch_requires_shipment`): va por "Despachar", con transportista y destino.
+  - Retirar en el local un pedido con envío en curso se rechaza.
+- **Envío extraviado o devuelto** (guardián alto 1, auditor H2): registrar la entrega responde 409; con el envío extraviado no se puede volver a despachar ni anular el pedido (devolvería al stock mercadería que no está). Un envío que volvió al local sí puede salir de nuevo.
+- **Devolución sin control del pedido** (guardián alto 2 y medio 6, seguridad M-1):
+  - solo se devuelve mercadería de un pedido despachado, entregado o completado, al cargar y al aprobar;
+  - el cliente de la devolución es el de la venta (409 `return_client_mismatch`);
+  - un pedido con una devolución cargada no se puede anular (409 `order_has_returns`);
+  - la devolución sin venta se niega salvo que quien llama la habilite (antes se permitía por defecto).
+- **Carga inicial de envíos** (guardián medio 4 y bajo 8, auditor H3): migración 075. Los envíos de pedidos ya terminados se cierran, los de pedidos anulados quedan anulados, los pedidos despachados sin fecha de despacho reciben su envío y la dirección se corta al tamaño de la columna.
+- **Defecto encontrado por las pruebas nuevas:** despachar sin repetir la dirección borraba la dirección del pedido. Ahora se conserva.
+- **Fechas** (guardián bajo 9, auditor H7 y H9, UX A7 y M13): fecha estimada y fecha de la novedad validadas; una novedad no admite fecha futura; "demorado" cuenta desde el día siguiente al estimado; la pantalla muestra fechas en hora argentina con año completo.
+- **Enlace de seguimiento** (seguridad E-1, auditor H8, UX M8): solo `http(s)`, en el esquema y al armar el enlace.
+- **Novedades que cierran el envío** (UX A5, auditor 2.4): "intento fallido", "devuelto" y "extraviado" exigen el detalle; las dos últimas piden confirmación.
+- **Pantalla de devoluciones** (UX A1, A3, A4, M1 a M6; auditor H4): se ve quién recibió, por dónde volvió, por qué volvió cada producto y el motivo de rechazo o anulación. Aprobar pide confirmación. Motivo y estado del producto son obligatorios. Un producto dañado o con falla no puede volver al stock. Campos con etiqueta, cantidad acotada, el pedido se elige por cliente, fecha e importe.
+- **Infraestructura** (seguridad E-3 y E-4): `.dockerignore` excluye cualquier `.env`; el CI declara permisos de solo lectura. El CI se fijó en Ubuntu 24.04 (Playwright no soporta 26.04) y se actualizaron dependencias con avisos (`qs`, `undici`, `zod`).
+- Pruebas con MySQL real que faltaban (guardián, auditor H10): `integration/shipments.integration.js` (8 casos) y `integration/return-refunds.integration.js` (7 casos).
+
+**Pendiente de decisión del usuario**
+1. Envío extraviado: cómo se da de baja la mercadería, si se reclama al transportista y cómo se repone al cliente. Hoy el pedido queda trabado con aviso.
+2. Si un gerente puede aprobar la devolución que cargó él mismo.
+3. El rol contable puede dar de alta un proveedor, cargarle una factura y pagarla: aceptar o pedir una segunda persona.
+4. Devoluciones pendientes cargadas con destinos viejos (`damaged`, `used`, `open_box`, `other`): ya no se pueden aprobar; hay que rechazarlas y volver a cargarlas, o indicar a qué destino pasan.
+
+**Pendiente técnico anotado**
+- Tablero de envíos: filtro por fecha, búsqueda, paginación, tarjetas en pantalla angosta y enlace desde el pedido (auditor H5, UX A6).
+- Exportaciones: coma decimal para Excel en español, período en el nombre del archivo (UX A8 y M14).
+- Despacho: "Nuevo transportista" dentro del diálogo y precarga de localidad y teléfono (UX M11).
+- Analíticas de devoluciones por `reason_code`; "quién preparó" en el envío.
+- Antes de producción: comparar la colación por defecto de la base con la de `orders.id` y medir `MAX(CHAR_LENGTH(shipping_address))` en el ensayo de restauración.
+- Zona horaria del proceso y de MySQL sin configurar: se define con el hosting (1.1).
+- La guarda de base solo actúa con `NODE_ENV=development`: confirmar qué declara el `.env` de producción.
+
 ## AUD-018 — 2026-10-22 — ADR-029 (rama `feat/nc-a-recibir`): `guardian-integridad`, `revisor-seguridad`, `revisor-ux` y `auditor-externo`
 
 Veredicto del auditor: **con reservas** (huecos operativos que decide el usuario, abajo).

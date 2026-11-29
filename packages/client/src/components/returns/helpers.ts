@@ -31,6 +31,8 @@ export function mapClientReturnItemRows(value: unknown): ClientReturnItemRow[] |
         quantity: readNumber(item.quantity),
         unit_price: readNumber(item.unit_price),
         ...(typeof item.condition_status === "string" ? { condition_status: item.condition_status } : {}),
+        ...(typeof item.reason_code === "string" && item.reason_code ? { reason_code: item.reason_code } : {}),
+        ...(typeof item.item_condition === "string" && item.item_condition ? { item_condition: item.item_condition } : {}),
     }))
 }
 
@@ -98,14 +100,19 @@ export function mapClientReturnRows(rows: GenericRow[]): ClientReturnRow[] {
         const mapped: ClientReturnRow = {
             id: readText(row.id, createClientUuid()),
             created_at: readIsoDate(row.created_at),
-            client_name: readText(row.client_name),
-            reason: readText(row.reason),
+            client_name: readText(row.client_name, readText(row.customer_name, "Consumidor final")),
+            reason: readText(row.reason, ""),
             status: readText(row.status, "draft"),
             total_amount: readNumber(row.total_amount),
+            refunded_amount: readNumber(row.refunded_amount),
         }
         if (typeof row.order_id === "string") {
             mapped.order_id = row.order_id
         }
+        if (typeof row.client_id === "string") mapped.client_id = row.client_id
+        if (typeof row.channel === "string") mapped.channel = row.channel
+        if (typeof row.closed_reason === "string" && row.closed_reason) mapped.closed_reason = row.closed_reason
+        if (typeof row.received_by_name === "string") mapped.received_by_name = row.received_by_name
         if (items) {
             mapped.items = items
         }
@@ -145,6 +152,29 @@ export const RETURN_REASONS = [
     { value: "regret", label: "Se arrepintió" },
     { value: "other", label: "Otro motivo" },
 ] as const
+
+const RETURN_CHANNEL_LABELS: Record<string, string> = { counter: "En el local", shipment: "Por envío" }
+
+export function returnChannelLabel(channel: string | undefined): string {
+    return channel ? RETURN_CHANNEL_LABELS[channel] ?? "Sin indicar" : "Sin indicar"
+}
+
+/** "Talle o medida (nuevo, sin uso)" por cada producto, sin repetir. */
+export function returnItemsSummary(items: ClientReturnItemRow[] | undefined): string {
+    const parts = new Set<string>()
+    for (const item of items ?? []) {
+        const reason = RETURN_REASONS.find((option) => option.value === item.reason_code)?.label
+        const condition = RETURN_ITEM_CONDITIONS.find((option) => option.value === item.item_condition)?.label
+        if (reason && condition) parts.add(`${reason} (${condition.toLowerCase()})`)
+        else if (reason || condition) parts.add(reason || condition || "")
+    }
+    return [...parts].join(" · ")
+}
+
+/** Un producto roto o con falla no debería volver al stock para la venta. */
+export function returnsToStockDamaged(item: { quantity: number; condition_status: string; reason_code?: string; item_condition?: string }): boolean {
+    return item.quantity > 0 && item.condition_status === "sellable" && (item.item_condition === "damaged" || item.reason_code === "defect")
+}
 
 export const RETURN_ITEM_CONDITIONS = [
     { value: "new", label: "Nuevo, sin uso" },

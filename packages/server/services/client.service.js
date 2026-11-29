@@ -89,6 +89,19 @@ const withBalance = (row) => ({
     current_account_balance: Number(row.computed_balance || 0)
 });
 
+// Balance of one client read on the caller's transaction (positive: owes, negative: holds
+// credit). Lock the client row first when the answer decides a payout.
+export async function clientBalanceOn(connection, clientId) {
+    const [rows] = await connection.query(`
+        SELECT ${CLIENT_BALANCE_SQL} AS computed_balance
+        FROM clients c
+        ${CLIENT_BALANCE_JOINS}
+        WHERE c.id = ?
+        LIMIT 1
+    `, [clientId]);
+    return Number(rows[0]?.computed_balance || 0);
+}
+
 class ClientService {
     async listClients() {
         const [rows] = await pool.query(`

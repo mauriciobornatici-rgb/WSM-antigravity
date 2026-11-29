@@ -210,5 +210,5 @@ test('supplier settlement selects cash, bank and third-party cheque accounts', a
     const drawer = calls.filter(({ sql }) => sql.includes('INSERT INTO shift_payments'));
     assert.equal(drawer.length, 1);
     // ADR-015: el tipo del movimiento viaja como parametro (4to), no como literal del SQL.
-    assert.deepEqual([drawer[0].params[1], drawer[0].params[2], drawer[0].params[3]], ['shift-1', 20, 'expense']);
+    assert.deepEqual([drawer[0].params[1], drawer[0].params[3], drawer[0].params[4]], ['shift-1', 20, 'expense']);
 });

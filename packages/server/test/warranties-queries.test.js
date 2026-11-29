@@ -75,7 +75,7 @@ test('createReturn supports a document without items and rolls back database err
         return [[]];
     });
     connection.commit = async () => { committed = true; };
-    const result = await returnsService.createReturn({ customer_name: 'Ana', reason: 'Sin comprobante' });
+    const result = await returnsService.createReturn({ customer_name: 'Ana', reason: 'Sin comprobante' }, { canReturnWithoutSale: true });
     assert.ok(result.id);
     assert.equal(committed, true);
 });
@@ -85,6 +85,7 @@ test('createReturn persists item defaults and computed totals, pricing from the 
     const connection = mockPool(t, async (sql, params) => {
         const statement = String(sql);
         calls.push({ sql: statement, params });
+        if (statement.includes('SELECT id, status, client_id')) return [[{ id: 'o', status: 'dispatched', client_id: 'c', customer_name: 'Ana' }]];
         if (statement.includes('SELECT id FROM orders')) return [[{ id: 'o' }]];
         if (statement.includes('FROM order_items WHERE order_id')) {
             // Sold prices differ from whatever the client sends, to prove they win.
@@ -118,6 +119,7 @@ test('createReturn persists item defaults and computed totals, pricing from the 
 test('createReturn rejects with RETURN_EXCEEDS_SOLD when the requested quantity exceeds what remains to return', async (t) => {
     mockPool(t, async (sql) => {
         const statement = String(sql);
+        if (statement.includes('SELECT id, status, client_id')) return [[{ id: 'o', status: 'dispatched', client_id: 'c', customer_name: 'Ana' }]];
         if (statement.includes('SELECT id FROM orders')) return [[{ id: 'o' }]];
         if (statement.includes('FROM order_items WHERE order_id')) {
             return [[{ product_id: 'p', quantity: 2, unit_price: 50 }]];
@@ -153,7 +155,7 @@ test('createReturn uses the catalog sale_price when no order_id is given', async
         customer_name: 'Sin pedido', reason: 'Cambio de opinion',
         // No order_id: client-sent unit_price must still be ignored in favor of the catalog price.
         items: [{ product_id: 'p', quantity: 1, unit_price: 1 }],
-    });
+    }, { canReturnWithoutSale: true });
     const itemInsert = calls.find(({ sql }) => sql.includes('INSERT INTO client_return_items'));
     assert.equal(itemInsert.params[0][0][5], 88.5, 'unit_price must come from products.sale_price, not the client');
 });
@@ -165,7 +167,7 @@ test('createReturn throws PRODUCT_NOT_FOUND when the catalog has no matching pro
         return [[]];
     });
     await assert.rejects(
-        () => returnsService.createReturn({ reason: 'x', items: [{ product_id: 'ghost', quantity: 1 }] }),
+        () => returnsService.createReturn({ reason: 'x', items: [{ product_id: 'ghost', quantity: 1 }] }, { canReturnWithoutSale: true }),
         (error) => error.errorCode === 'PRODUCT_NOT_FOUND' && error.statusCode === 404
     );
 });
@@ -174,7 +176,7 @@ test('createReturn throws INVALID_QUANTITY for a zero, negative or non-integer q
     mockPool(t, async () => [[]]);
     for (const quantity of [0, -1, 1.5, 'abc']) {
         await assert.rejects(
-            () => returnsService.createReturn({ reason: 'x', items: [{ product_id: 'p', quantity }] }),
+            () => returnsService.createReturn({ reason: 'x', items: [{ product_id: 'p', quantity }] }, { canReturnWithoutSale: true }),
             (error) => error.errorCode === 'INVALID_QUANTITY' && error.statusCode === 400,
             `quantity ${quantity} should be rejected`
         );
@@ -184,7 +186,7 @@ test('createReturn throws INVALID_QUANTITY for a zero, negative or non-integer q
 test('createReturn throws ORDER_NOT_FOUND when the referenced order does not exist', async (t) => {
     mockPool(t, async (sql) => {
         const statement = String(sql);
-        if (statement.includes('SELECT id FROM orders')) return [[]];
+        if (statement.includes('FROM orders WHERE id = ? FOR UPDATE')) return [[]];
         return [[]];
     });
     await assert.rejects(
@@ -231,7 +233,7 @@ test('createReturn rolls back and releases its connection on insert failure', as
     let released = 0;
     connection.rollback = async () => { rolledBack += 1; };
     connection.release = () => { released += 1; };
-    await assert.rejects(() => returnsService.createReturn({ reason: 'Sin comprobante' }), /return insert failed/);
+    await assert.rejects(() => returnsService.createReturn({ reason: 'Sin comprobante' }, { canReturnWithoutSale: true }), /return insert failed/);
     assert.equal(rolledBack, 1);
     assert.equal(released, 1);
 });
@@ -485,6 +487,7 @@ test('a return keeps who took it, how it came back, and why and how each product
     mockPool(t, async (sql, params) => {
         const statement = String(sql).replace(/\s+/g, ' ').trim();
         calls.push({ statement, params });
+        if (statement.includes('SELECT id, status, client_id')) return [[{ id: 'o', status: 'dispatched', client_id: 'c', customer_name: 'Ana' }]];
         if (statement.includes('SELECT id FROM orders')) return [[{ id: 'o' }]];
         if (statement.includes('FROM order_items WHERE order_id')) return [[{ product_id: 'p', quantity: 2, unit_price: 20 }]];
         if (statement.includes('AS total FROM client_return_items')) return [[{ total: 20 }]];
@@ -504,4 +507,45 @@ test('a return keeps who took it, how it came back, and why and how each product
     await returnsService.createReturn({ order_id: 'o', items: [{ product_id: 'p', quantity: 1 }] });
     assert.deepEqual(calls.find(({ statement }) => statement.includes('INSERT INTO client_returns')).params.slice(-2), [null, 'counter']);
     assert.deepEqual(calls.find(({ statement }) => statement.includes('INSERT INTO client_return_items')).params[0][0].slice(4), ['sellable', 20, null, null]);
+});
+
+test('createReturn only takes goods from an order that left, for the client of that order', async (t) => {
+    let order = { id: 'o', status: 'pending', client_id: 'c', customer_name: 'Ana', deleted_at: null };
+    const calls = [];
+    const connection = mockPool(t, async (sql, params) => {
+        const statement = String(sql).replace(/\s+/g, ' ').trim();
+        calls.push({ statement, params });
+        if (statement.startsWith('SELECT id, status, client_id, customer_name, deleted_at FROM orders WHERE id = ? FOR UPDATE')) return [order ? [order] : []];
+        if (statement.includes('SELECT id FROM orders')) return [[{ id: 'o' }]];
+        if (statement.includes('FROM order_items WHERE order_id')) return [[{ product_id: 'p', quantity: 2, unit_price: 20 }]];
+        if (statement.includes('AS total FROM client_return_items')) return [[{ total: 20 }]];
+        return [[]];
+    });
+    connection.commit = async () => {};
+    const input = { order_id: 'o', items: [{ product_id: 'p', quantity: 1 }] };
+    await assert.rejects(() => returnsService.createReturn(input), (e) => e.statusCode === 409 && e.responseBody.error === 'order_not_returnable');
+    order = { ...order, status: 'dispatched', deleted_at: new Date() };
+    await assert.rejects(() => returnsService.createReturn(input), (e) => e.errorCode === 'ORDER_NOT_FOUND' && e.statusCode === 404);
+    order = { ...order, deleted_at: null };
+    await assert.rejects(() => returnsService.createReturn({ ...input, client_id: 'other' }), (e) => e.statusCode === 409 && e.responseBody.error === 'return_client_mismatch');
+
+    calls.length = 0;
+    await returnsService.createReturn({ ...input, customer_name: 'Otro nombre' });
+    const header = calls.find(({ statement }) => statement.includes('INSERT INTO client_returns'));
+    assert.equal(header.params[1], 'c', 'the return belongs to the order client');
+    assert.equal(header.params[2], 'Ana', 'the name is the order one when the order has a client');
+});
+
+test('approveReturn refuses a return whose order was annulled or deleted after it was loaded', async (t) => {
+    let order = { status: 'cancelled', deleted_at: null };
+    mockPool(t, async (sql) => {
+        const statement = String(sql);
+        if (statement.includes('SELECT * FROM client_returns')) return [[{ id: 'r', status: 'pending', client_id: 'c', order_id: 'o' }]];
+        if (statement.includes('SELECT * FROM client_return_items')) return [[{ product_id: 'p', quantity: 1, unit_price: 50, condition_status: 'sellable' }]];
+        if (statement.startsWith('SELECT status, deleted_at FROM orders WHERE id = ? FOR UPDATE')) return [[order]];
+        return [[]];
+    });
+    await assert.rejects(() => returnsService.approveReturn('r', 'u'), (e) => e.statusCode === 409 && e.responseBody.error === 'order_not_returnable');
+    order = { status: 'delivered', deleted_at: new Date() };
+    await assert.rejects(() => returnsService.approveReturn('r', 'u'), (e) => e.statusCode === 409 && e.responseBody.error === 'order_not_returnable');
 });

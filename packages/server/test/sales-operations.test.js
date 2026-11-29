@@ -151,6 +151,8 @@ test('dispatchOrder completes pickup immediately and records an audit', async (t
     const calls = [];
     mockPool(t, async (sql, params) => {
         calls.push({ sql: String(sql), params });
+        // A pickup checks that no shipment is left on its way (none here).
+        if (String(sql).includes('FROM shipments')) return [[]];
         if (String(sql).includes('FOR UPDATE')) return [[{ id: 'o-1', status: 'packed' }]];
         if (String(sql).startsWith('SELECT * FROM orders WHERE id = ?')) return [[{ id: 'o-1', status: 'delivered' }]];
         return [[]];
@@ -163,6 +165,7 @@ test('dispatchOrder completes pickup immediately and records an audit', async (t
     assert.equal(result.status, 'delivered');
     assert.equal(audit.action, 'DISPATCH_ORDER');
     assert.ok(calls.some((call) => call.params?.[0] === 'delivered' && call.params?.[7] === 1));
+    assert.ok(calls.some((call) => call.sql.includes('FROM shipments') && call.params?.[0] === 'o-1'), 'it looked for a shipment still on its way');
 });
 
 test('dispatchOrder rolls back when the order does not exist', async (t) => {

@@ -80,6 +80,25 @@ Este registro documenta las decisiones estructurales y de arquitectura que condi
 - **DB remota:** en desarrollo el servidor rechaza un `DB_HOST` no local salvo `ALLOW_REMOTE_DB=true`.
 - **Migraciones nuevas:** permitidas, probadas únicamente en `wsm_qa` (127.0.0.1:33308); las históricas no se editan.
 
+### ADR-031 — Reintegro al cliente y envío atado al pedido (coordinador por delegación del usuario, 2026-11-29)
+- **Origen:** plan integral 3.5 y los hallazgos de AUD-019. El usuario delegó avanzar con la mayor cantidad de puntos; lo que cambia reglas de negocio queda listado como pendiente en AUD-019.
+- **Reintegro (migración 074, `client_return_refunds`):**
+  - aprobar una devolución ya emite la nota de crédito: el cliente queda con ese importe a favor;
+  - el reintegro paga ese crédito, en efectivo de una caja abierta o por transferencia; lo que no se reintegra sigue como saldo a favor;
+  - tope: lo que queda de la devolución y, si el cliente tiene cuenta, su saldo a favor (si debía, la nota solo bajó la deuda);
+  - el efectivo sale del turno abierto y aparece en el arqueo; exige efectivo suficiente;
+  - asiento: Debe 1.1.03.01 Clientes, Haber Caja o Banco; movimiento `refund` en la cuenta del cliente;
+  - efectivo con `cash.manage`; transferencia con `accounting.manage` y referencia obligatoria;
+  - un reintento con la misma clave responde el reintegro ya registrado.
+  - **Supuesto a confirmar con quien lleva la contabilidad:** el asiento anterior y que la transferencia no pase por un turno de caja.
+  - No cubierto todavía: cambio por otro producto (venta nueva enlazada) y la venta sin cliente que no figure cobrada.
+- **Envío atado al pedido (migración 075):**
+  - todo cambio de estado del pedido actualiza su envío; estado nuevo del envío: anulado;
+  - un pedido con envío se despacha solo con transportista y destino; el canal online puede informar el despacho sin transportista;
+  - con el envío extraviado no se entrega, no se vuelve a despachar ni se anula el pedido, hasta que se decida cómo dar de baja la mercadería;
+  - un envío que volvió al local puede salir de nuevo.
+- **Devoluciones:** solo de pedidos que ya salieron; el cliente es el de la venta; un pedido con una devolución cargada no se anula; motivo y estado del producto obligatorios en la pantalla.
+
 ### ADR-030 — Envíos y devoluciones trazados (usuario, 2026-11-29)
 - **Origen:** el usuario fijó sus objetivos: devoluciones trazadas, envíos trazados con transportista y una aplicación confiable. No necesita seguir cada unidad vendida. Plan: `docs/execution/PLAN_INTEGRAL_2026-11-29.md`.
 - **Envíos (migración 072):**

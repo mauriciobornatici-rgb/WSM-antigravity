@@ -94,6 +94,7 @@ test('cancelling an uninvoiced order voids debt and preserves prior collections 
             if (statement.includes('SELECT * FROM orders WHERE id = ?') && statement.includes('FOR UPDATE')) {
                 return [[{ id: 'order-1', status: 'pending', invoice_id: null }]];
             }
+            if (statement.includes('FROM client_returns WHERE order_id')) return [[]];
             if (statement.includes('SELECT COALESCE(SUM(amount)')) {
                 return [[{ paid_amount: 250 }]];
             }
@@ -140,6 +141,7 @@ test('cancelling an invoiced order requires a credit note', async () => {
             if (String(sql).includes('SELECT * FROM orders WHERE id = ?')) {
                 return [[{ id: 'order-1', status: 'packed', invoice_id: 'invoice-1' }]];
             }
+            if (String(sql).includes('FROM client_returns WHERE order_id')) return [[]];
             throw new Error(`Unexpected SQL in invoiced cancellation test: ${sql}`);
         }
     };
@@ -160,6 +162,43 @@ test('cancelling an invoiced order requires a credit note', async () => {
     }
 });
 
+test('transitions respect returns and shipments: a delivery is dispatched with its shipment, a returned order is not cancelled', async () => {
+    let order;
+    let openReturns = [];
+    const calls = [];
+    const connection = {
+        async beginTransaction() {},
+        async commit() {},
+        async rollback() {},
+        release() {},
+        async query(sql, params) {
+            const statement = String(sql);
+            calls.push({ sql: statement, params });
+            if (statement.includes('SELECT * FROM orders WHERE id = ?') && statement.includes('FOR UPDATE')) return [[order]];
+            if (statement.includes('FROM client_returns WHERE order_id')) return [openReturns];
+            throw new Error(`Unexpected SQL in transition guard test: ${statement}`);
+        }
+    };
+    const originalGetConnection = pool.getConnection;
+    pool.getConnection = async () => connection;
+    try {
+        order = { id: 'order-1', status: 'packed', invoice_id: null, shipping_method: 'delivery' };
+        await assert.rejects(
+            () => salesService.transitionOrderStatus('order-1', 'dispatched', 'user-1'),
+            (error) => error.statusCode === 409 && error.responseBody?.error === 'dispatch_requires_shipment'
+        );
+
+        openReturns = [{ id: 'ret-1' }];
+        order = { id: 'order-1', status: 'packed', invoice_id: null, shipping_method: 'pickup' };
+        await assert.rejects(
+            () => salesService.transitionOrderStatus('order-1', 'cancelled', 'user-1'),
+            (error) => error.statusCode === 409 && error.responseBody?.error === 'order_has_returns'
+        );
+        assert.ok(!calls.some((call) => call.sql.startsWith('UPDATE')), 'nothing was changed');
+    } finally {
+        pool.getConnection = originalGetConnection;
+    }
+});
 test('createOrder persists external source and id for imported marketplace orders', async () => {
     const connectionCalls = [];
     let orderInsertCall = null;

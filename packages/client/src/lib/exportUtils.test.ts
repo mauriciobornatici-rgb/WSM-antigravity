@@ -38,6 +38,17 @@ describe("exportUtils", () => {
         expect(csv.split("\r\n")[1]).toBe('"\'=HYPERLINK(""x"")";"\'@sum";"\'-REM";"-150";"Remera"');
     });
 
+    it("escribe los importes sin ruido de punto flotante y con coma decimal cuando separa con ;", () => {
+        const data = [{ total: 1234.5600000000002, rate: 10.5, whole: 300 }];
+        const headers = [
+            { key: "total" as const, label: "Total" },
+            { key: "rate" as const, label: "Alícuota" },
+            { key: "whole" as const, label: "Unidades" },
+        ];
+        expect(convertToCSV(data, headers, { separator: ";" }).split("\r\n")[1]).toBe('"1234,56";"10,5";"300"');
+        expect(convertToCSV(data, headers).split("\r\n")[1]).toBe('"1234.56","10.5","300"');
+    });
+
     it("should handle empty data gracefully", () => {
         const csv = convertToCSV([], [{ key: "name", label: "Nombre" }]);
         expect(csv).toBe("");

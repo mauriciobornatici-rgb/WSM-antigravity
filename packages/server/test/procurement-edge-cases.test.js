@@ -56,7 +56,7 @@ test('supplier payments persist split lines, defaults, ledger impact and audit',
         calls.push({ sql: statement, params });
         if (statement.includes("FROM cash_shifts WHERE id = ? AND status = 'open' FOR UPDATE")) return [[{ id: 'shift-1' }]];
         if (statement.includes("FROM cash_shifts WHERE status = 'open'")) return [[{ id: 'shift-1' }]];
-        if (statement.includes('INSERT INTO shift_payments')) cashOut += params[2];
+        if (statement.includes('INSERT INTO shift_payments')) cashOut += params[3];
         if (statement.includes('FROM shift_payments')) return [[{ inflow: 100, outflow: cashOut }]];
         if (statement.includes('SELECT opening_balance')) return [[{ opening_balance: 0 }]];
         return [[]];
@@ -84,7 +84,7 @@ test('supplier payments persist split lines, defaults, ledger impact and audit',
     const drawer = calls.filter((call) => call.sql.includes('INSERT INTO shift_payments'));
     assert.equal(drawer.length, 1);
     // ADR-015: el tipo del movimiento viaja como parametro (4to), no como literal del SQL.
-    assert.deepEqual([drawer[0].params[1], drawer[0].params[2], drawer[0].params[3]], ['shift-1', 5, 'expense']);
+    assert.deepEqual([drawer[0].params[1], drawer[0].params[3], drawer[0].params[4]], ['shift-1', 5, 'expense']);
     assert.ok(calls.some((call) => call.sql.startsWith('UPDATE cash_shifts SET expected_balance') && call.params[0] === 95));
 });
 

@@ -33,3 +33,7 @@ packages/client/e2e
 **/*.test.js
 **/*.test.ts
 **/*.test.tsx
+**/.env
+**/.env.*
+!**/.env.example
+**/*.log

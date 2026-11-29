@@ -12,10 +12,11 @@ test.after(async () => {
     await closePool();
 });
 
-async function posCounterSale(productId, quantity) {
+async function posCounterSale(productId, quantity, clientId = undefined) {
     return createOrder.execute({
         external_source: 'pos',
         external_id: crypto.randomUUID(),
+        client_id: clientId,
         items: [{ product_id: productId, quantity }],
     }, null);
 }
@@ -70,7 +71,7 @@ test('a return of a registered client is approved with the credit note letter of
     const productId = await seedProduct({ salePrice: 100, stock: [{ location: 'QA-A', quantity: 10 }] });
     const clientId = crypto.randomUUID();
     await pool.query('INSERT INTO clients (id, name) VALUES (?, ?)', [clientId, `Cliente QA ${clientId.slice(0, 8)}`]);
-    const order = await posCounterSale(productId, 2);
+    const order = await posCounterSale(productId, 2, clientId);
     await pool.query(
         `INSERT INTO invoices (id, order_id, client_id, client_name, invoice_type, point_of_sale, invoice_number, net_amount, vat_amount, total_amount, status)
          VALUES (?, ?, ?, 'Cliente QA', 'A', 99, FLOOR(RAND() * 1000000000), 200, 42, 242, 'issued')`,
@@ -99,7 +100,7 @@ test('ADR-014: a return cannot credit more than what is left of its invoice afte
     const productId = await seedProduct({ salePrice: 100, stock: [{ location: 'QA-A', quantity: 10 }] });
     const clientId = crypto.randomUUID();
     await pool.query('INSERT INTO clients (id, name) VALUES (?, ?)', [clientId, `Cliente QA ${clientId.slice(0, 8)}`]);
-    const order = await posCounterSale(productId, 2);
+    const order = await posCounterSale(productId, 2, clientId);
     const invoiceId = crypto.randomUUID();
     await pool.query(
         `INSERT INTO invoices (id, order_id, client_id, client_name, invoice_type, point_of_sale, invoice_number, net_amount, vat_amount, total_amount, status)

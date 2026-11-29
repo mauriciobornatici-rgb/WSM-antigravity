@@ -342,6 +342,10 @@ export const zodSchemas = {
         params: z.object({ id: commonSchemas.uuidSchema }),
         body: commonSchemas.clientReturnDecisionSchema
     }),
+    clientReturnRefund: z.object({
+        params: z.object({ id: commonSchemas.uuidSchema }),
+        body: commonSchemas.clientReturnRefundSchema
+    }),
     creditNotesFilters: z.object({
         query: commonSchemas.creditNotesFiltersSchema.optional()
     }),

@@ -8,6 +8,9 @@ test('createReturn successfully persists a return document and its items, pricin
     const queryCalls = [];
     mockPool(t, async (sql, params) => {
         queryCalls.push({ sql, params });
+        if (sql.includes('SELECT id, status, client_id')) {
+            return [[{ id: 'order-123', status: 'delivered', client_id: 'client-123', customer_name: 'Marcos Lopez' }]];
+        }
         if (sql.includes('SELECT id FROM orders')) {
             return [[{ id: 'order-123' }]];
         }

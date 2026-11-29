@@ -10,6 +10,10 @@ on:
   # Every pull request, also the ones stacked on another branch.
   pull_request:
 
+# The jobs only read the repository.
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

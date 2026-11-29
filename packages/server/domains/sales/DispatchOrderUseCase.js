@@ -30,6 +30,7 @@ export class DispatchOrderUseCase {
                 : requestedNextStatus;
 
             // Plan integral, etapa 2: a delivery is a shipment with its carrier, destination and history.
+            if (isPickup) await this.shipments.assertNoOpenShipment(connection, orderId);
             const shipment = isPickup
                 ? null
                 : await this.shipments.createForDispatch(connection, { order: orders[0], data, userId });
@@ -41,9 +42,10 @@ export class DispatchOrderUseCase {
                     shipping_method = ?,
                     tracking_number = ?,
                     estimated_delivery = ?,
-                    shipping_address = ?,
-                    recipient_name = ?,
-                    recipient_dni = ?,
+                    -- What the dispatch does not say stays as the order had it (AUD-019).
+                    shipping_address = COALESCE(?, shipping_address),
+                    recipient_name = COALESCE(?, recipient_name),
+                    recipient_dni = COALESCE(?, recipient_dni),
                     dispatched_at = NOW(),
                     delivered_at = CASE WHEN ? = 1 THEN NOW() ELSE delivered_at END
                 WHERE id = ?

@@ -46,8 +46,13 @@ test('a delivery needs an active carrier and a destination, and never a second s
     await refused({ carrier_id: 'c1' }, 'carrier_not_found');
     state.carrier = { id: 'c1', name: 'Andreani', active: 1 };
     await refused({ carrier_id: 'c1' }, 'shipping_address_required', { id: 'o1' });
-    state.open = [{ id: 's0' }];
+    state.open = [{ id: 's0', status: 'in_transit' }];
     await refused({ carrier_id: 'c1' }, 'shipment_in_progress');
+    state.open = [{ id: 's0', status: 'lost' }];
+    await refused({ carrier_id: 'c1' }, 'shipment_lost');
+    // A closed shipment (back at the shop) does not block a new one.
+    state.open = [{ id: 's0', status: 'returned_to_sender' }];
+    await refused({ carrier_id: 'c1', estimated_delivery: 'mañana' }, 'invalid_date');
 
     state.open = [];
     const created = await service.createForDispatch(connection, {
@@ -57,7 +62,7 @@ test('a delivery needs an active carrier and a destination, and never a second s
     assert.equal(created.carrier_name, 'Andreani');
     const insert = connection.calls.find(({ statement }) => statement.startsWith('INSERT INTO shipments'));
     // order, carrier, tracking, recipient (from the order), address (from the order), place, packages, ETA, who.
-    assert.deepEqual(insert.params.slice(1), ['o1', 'c1', 'Andreani', 'TRK-9', 'Ana', null, null, 'Calle 1', 'Rosario', 'Santa Fe', '2000', 2, '2026-12-05', 'u', null, 'u']);
+    assert.deepEqual(insert.params.slice(1), ['o1', 'c1', 'Andreani', 'TRK-9', 'Ana', null, null, 'Calle 1', 'Rosario', 'Santa Fe', '2000', 2, new Date('2026-12-05T00:00:00'), 'u', null, 'u']);
     const event = connection.calls.find(({ statement }) => statement.startsWith('INSERT INTO shipment_events'));
     assert.deepEqual([event.params[1], event.params[2], event.params[6]], [created.id, 'dispatched', 'system']);
 });
@@ -74,6 +79,13 @@ test('delivering the order ends its shipment with who received it; without a shi
     assert.match(event.params[4], /Recibió Luis\. Portería/);
     rows = [];
     assert.equal(await service.markDelivered(connection, { orderId: 'o2', data: {}, userId: 'u' }), null);
+    // The last shipment says it never arrived: the order cannot say delivered.
+    const closed = connectionWith((statement) => {
+        if (statement.startsWith('SELECT id FROM shipments')) return [[]];
+        if (statement.startsWith('SELECT id, status FROM shipments')) return [[{ id: 's9', status: 'lost' }]];
+        return [[]];
+    });
+    await assert.rejects(() => serviceWith(closed).markDelivered(closed, { orderId: 'o3', data: {}, userId: 'u' }), (err) => err.statusCode === 409 && err.responseBody.error === 'shipment_closed_without_delivery');
 });
 
 test('news of a shipment: only on its way, never the delivery itself, and audited', async () => {
@@ -83,10 +95,11 @@ test('news of a shipment: only on its way, never the delivery itself, and audite
     const service = serviceWith(connection, audits);
     const result = await service.addEvent('s1', { status: 'delivery_failed', description: 'No había nadie', location: 'Rosario', estimated_delivery: '2026-12-07' }, 'u');
     assert.deepEqual(result, { success: true, shipment_id: 's1', status: 'delivery_failed' });
-    assert.deepEqual(connection.calls.find(({ statement }) => statement.startsWith('UPDATE shipments')).params, ['delivery_failed', '2026-12-07', 's1']);
+    assert.deepEqual(connection.calls.find(({ statement }) => statement.startsWith('UPDATE shipments')).params, ['delivery_failed', new Date('2026-12-07T00:00:00'), 's1']);
     assert.equal(audits[0].action, 'SHIPMENT_EVENT');
     assert.ok(connection.calls.some(({ statement }) => statement === 'COMMIT'));
 
+    await assert.rejects(() => service.addEvent('s1', { status: 'in_transit', occurred_at: new Date(Date.now() + 3600 * 1000).toISOString() }, 'u'), (err) => err.statusCode === 400 && err.responseBody.error === 'invalid_date');
     await assert.rejects(() => service.addEvent('s1', { status: 'delivered' }, 'u'), (err) => err.statusCode === 400 && err.responseBody.error === 'invalid_shipment_status');
     shipment = { id: 's1', status: 'delivered' };
     await assert.rejects(() => service.addEvent('s1', { status: 'in_transit' }, 'u'), (err) => err.statusCode === 409 && err.responseBody.error === 'shipment_closed');
@@ -109,7 +122,7 @@ test('shipments are listed with filters, flagged when overdue and linked to the 
     ]);
     assert.equal('tracking_url_template' in list[0], false);
     const listCall = connection.calls[0];
-    assert.match(listCall.statement, /estimated_delivery < NOW\(\).*s\.carrier_id = \?.*s\.order_id = \?.*s\.direction = \?/);
+    assert.match(listCall.statement, /estimated_delivery < CURDATE\(\).*s\.carrier_id = \?.*s\.order_id = \?.*s\.direction = \?/);
     assert.deepEqual(listCall.params, ['c1', 'o1', 'outbound', 500, 500]);
     await service.getShipments({ status: 'open' });
     await service.getShipments({ status: 'delivered' });
@@ -152,4 +165,72 @@ test('carriers: listed, created and updated; a repeated name is refused', async 
     await assert.rejects(() => service.createCarrier({ name: 'X1' }), /down/);
     exists = false;
     await assert.rejects(() => service.updateCarrier('zz', { name: 'X1' }), (err) => err.statusCode === 404);
+});
+
+test('a pickup cannot leave a shipment on its way; a lost shipment blocks cancelling a delivery', async () => {
+    let last = null;
+    const connection = connectionWith((statement) => (statement.startsWith('SELECT id, status FROM shipments') ? [last ? [last] : []] : [[]]));
+    const service = serviceWith(connection);
+    await service.assertNoOpenShipment(connection, 'o1');
+    last = { id: 's1', status: 'delivered' };
+    await service.assertNoOpenShipment(connection, 'o1');
+    last = { id: 's1', status: 'in_transit' };
+    await assert.rejects(() => service.assertNoOpenShipment(connection, 'o1'), (err) => err.statusCode === 409 && err.responseBody.error === 'shipment_in_progress');
+
+    // Only deliveries are looked at.
+    const before = connection.calls.length;
+    await service.assertOrderCancellable(connection, { id: 'o1', shipping_method: 'pickup' });
+    assert.equal(connection.calls.length, before);
+    await service.assertOrderCancellable(connection, { id: 'o1', shipping_method: 'delivery' });
+    last = { id: 's1', status: 'lost' };
+    await assert.rejects(() => service.assertOrderCancellable(connection, { id: 'o1', shipping_method: 'delivery' }), (err) => err.statusCode === 409 && err.responseBody.error === 'shipment_lost');
+});
+
+test('the shipment follows the order status: dispatch creates it, delivery ends it, cancelling closes it', async () => {
+    let last = null;
+    const connection = connectionWith((statement) => (statement.startsWith('SELECT id, status FROM shipments') ? [last ? [last] : []] : [[]]));
+    const service = serviceWith(connection);
+    const delivery = { id: 'o1', shipping_method: 'delivery', customer_name: 'Ana', shipping_address: 'Calle 1' };
+    const sync = (nextStatus, orderRow = delivery) => service.syncWithOrderStatus(connection, { order: orderRow, nextStatus, userId: 'u', source: 'tiendanube' });
+    const statements = () => connection.calls.map(({ statement }) => statement);
+
+    // Not a delivery, or a status that does not concern the shipment: no query at all.
+    assert.equal(await sync('dispatched', { id: 'o1', shipping_method: 'pickup' }), null);
+    assert.equal(await sync('picking'), null);
+    assert.equal(connection.calls.length, 0);
+
+    // Dispatched with no shipment open: one is created without carrier, the order is stamped and the event says its source.
+    const created = await sync('dispatched');
+    assert.ok(created);
+    assert.ok(statements().some((s) => s.startsWith('INSERT INTO shipments') && s.includes("'dispatched'")));
+    assert.ok(statements().some((s) => s.startsWith('UPDATE orders SET dispatched_at')));
+    const event = connection.calls.find(({ statement }) => statement.startsWith('INSERT INTO shipment_events'));
+    assert.deepEqual([event.params[1], event.params[2], event.params[6]], [created, 'dispatched', 'tiendanube']);
+
+    // Already on its way: nothing new.
+    last = { id: 's1', status: 'in_transit' };
+    connection.calls.length = 0;
+    assert.equal(await sync('dispatched'), 's1');
+    assert.ok(!statements().some((s) => s.startsWith('INSERT INTO shipments')));
+
+    // Delivered or completed: the open shipment ends and the order is stamped.
+    for (const status of ['delivered', 'completed']) {
+        connection.calls.length = 0;
+        assert.equal(await sync(status), 's1');
+        assert.ok(statements().some((s) => s.startsWith("UPDATE shipments SET status = 'delivered'")));
+        assert.ok(statements().some((s) => s.startsWith('UPDATE orders SET delivered_at')));
+    }
+
+    // Cancelled: the open shipment is cancelled with its event.
+    connection.calls.length = 0;
+    assert.equal(await sync('cancelled'), 's1');
+    assert.ok(statements().some((s) => s.startsWith("UPDATE shipments SET status = 'cancelled'")));
+    assert.equal(connection.calls.find(({ statement }) => statement.startsWith('INSERT INTO shipment_events')).params[2], 'cancelled');
+
+    // Nothing open (already delivered): delivery or cancelling change nothing.
+    last = { id: 's1', status: 'delivered' };
+    connection.calls.length = 0;
+    assert.equal(await sync('cancelled'), null);
+    assert.equal(await sync('delivered'), null);
+    assert.ok(!statements().some((s) => s.startsWith('UPDATE') || s.startsWith('INSERT')));
 });

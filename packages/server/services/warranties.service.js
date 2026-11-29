@@ -12,6 +12,9 @@ import { outputVatLines, splitByRate } from '../utils/vatAccounts.js';
 import auditService from './audit.service.js';
 import accountingService from './accounting.service.js';
 
+// Goods can only come back from an order that left the shop.
+const RETURNABLE_ORDER_STATUSES = new Set(['dispatched', 'delivered', 'completed']);
+
 class WarrantiesService extends BaseService {
     constructor() {
         super('warranty_claims');
@@ -363,7 +366,8 @@ class ReturnsService extends BaseService {
 
     async getReturns(filters = {}) {
         let query = `
-            SELECT r.*, c.name AS client_name, o.id AS order_number, ru.name AS received_by_name
+            SELECT r.*, c.name AS client_name, o.id AS order_number, ru.name AS received_by_name,
+                   (SELECT COALESCE(SUM(rr.amount), 0) FROM client_return_refunds rr WHERE rr.return_id = r.id) AS refunded_amount
             FROM client_returns r
             LEFT JOIN clients c ON r.client_id = c.id
             LEFT JOIN users ru ON ru.id = r.received_by
@@ -528,7 +532,8 @@ class ReturnsService extends BaseService {
         return prices;
     }
 
-    async createReturn(data, { userId = null, ipAddress = null, canReturnWithoutSale = true } = {}) {
+    // canReturnWithoutSale is denied unless the caller grants it (AUD-019).
+    async createReturn(data, { userId = null, ipAddress = null, canReturnWithoutSale = false } = {}) {
         // Plan integral 3.1: a return goes against its sale (quantities and prices come from it).
         // Without one it needs the approval permission and a reason.
         if (!data.order_id && !canReturnWithoutSale) {
@@ -544,13 +549,43 @@ class ReturnsService extends BaseService {
         try {
             await conn.beginTransaction();
 
+            // AUD-019: the return belongs to the customer of its sale, and only goods that left
+            // can come back. The order stays locked for the whole transaction (the quantity check
+            // below locks it again).
+            let clientId = data.client_id || null;
+            let customerName = data.customer_name || null;
+            if (data.order_id) {
+                const [orders] = await conn.query(
+                    'SELECT id, status, client_id, customer_name, deleted_at FROM orders WHERE id = ? FOR UPDATE',
+                    [data.order_id]
+                );
+                const order = orders[0];
+                if (!order || order.deleted_at) {
+                    throw this._buildDomainError('Pedido no encontrado', 'ORDER_NOT_FOUND', 404);
+                }
+                if (!RETURNABLE_ORDER_STATUSES.has(String(order.status))) {
+                    throw businessError(409, {
+                        error: 'order_not_returnable',
+                        message: 'Solo se puede devolver mercadería de un pedido despachado, entregado o completado.',
+                    });
+                }
+                if (clientId && clientId !== order.client_id) {
+                    throw businessError(409, {
+                        error: 'return_client_mismatch',
+                        message: 'El cliente de la devolución tiene que ser el mismo de la venta.',
+                    });
+                }
+                clientId = order.client_id || null;
+                if (order.client_id || !customerName) customerName = order.customer_name || customerName;
+            }
+
             const returnId = crypto.randomUUID();
             await conn.query(
                 // Plan integral 3.2: who took it at the shop, when, and how it came back.
                 `INSERT INTO client_returns (id, client_id, customer_name, order_id, reason, status, refund_shipping, created_at,
                                              received_by, received_at, channel)
                  VALUES (?, ?, ?, ?, ?, 'pending', ?, NOW(), ?, NOW(), ?)`,
-                [returnId, data.client_id || null, data.customer_name || null, data.order_id || null, data.reason || null,
+                [returnId, clientId, customerName, data.order_id || null, data.reason || null,
                     data.refund_shipping && data.order_id ? 1 : 0, userId, data.channel || 'counter']
             );
 
@@ -587,7 +622,7 @@ class ReturnsService extends BaseService {
                 entity_id: returnId,
                 new_values: {
                     order_id: data.order_id || null,
-                    client_id: data.client_id || null,
+                    client_id: clientId,
                     reason: data.reason || null,
                     refund_shipping: Boolean(data.refund_shipping && data.order_id),
                     items: (data.items || []).map((item) => ({
@@ -884,7 +919,14 @@ class ReturnsService extends BaseService {
             // plain read fixes the snapshot, so a lock taken after it would still sum the refunds
             // and credit notes of an approval that committed meanwhile with stale data.
             if (returnRow.order_id) {
-                await conn.query('SELECT id FROM orders WHERE id = ? FOR UPDATE', [returnRow.order_id]);
+                const [orders] = await conn.query('SELECT status, deleted_at FROM orders WHERE id = ? FOR UPDATE', [returnRow.order_id]);
+                // AUD-019: an order annulled after the return was loaded already got its stock back.
+                if (orders[0] && (orders[0].deleted_at || !RETURNABLE_ORDER_STATUSES.has(String(orders[0].status)))) {
+                    throw businessError(409, {
+                        error: 'order_not_returnable',
+                        message: 'El pedido de esta devolución ya no está despachado, entregado ni completado: rechazá o anulá la devolución.',
+                    });
+                }
             }
 
             // The refund reverses what the customer paid for those units (ADR-016): exact to the

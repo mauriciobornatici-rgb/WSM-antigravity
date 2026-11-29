@@ -104,7 +104,7 @@ function drawerConnection({ shifts = [{ id: 'shift-1' }], inflow = 100, opening 
             calls.push({ statement, params });
             if (statement.startsWith('SELECT id FROM cash_shifts WHERE id = ?')) return [locked ? shifts.slice(0, 1) : []];
             if (statement.startsWith('SELECT id FROM cash_shifts')) return [shifts];
-            if (statement.startsWith('INSERT INTO shift_payments')) { outflow += params[2]; return [{ affectedRows: 1 }]; }
+            if (statement.startsWith('INSERT INTO shift_payments')) { outflow += params[3]; return [{ affectedRows: 1 }]; }
             if (statement.includes('FROM shift_payments')) return [[{ inflow, outflow }]];
             if (statement.startsWith('SELECT opening_balance')) return [[{ opening_balance: opening }]];
             return [{ affectedRows: 1 }];
@@ -165,10 +165,18 @@ test('a cash payment inserts an expense in the open shift and lowers its expecte
     const insert = connection.calls.find(({ statement }) => statement.startsWith('INSERT INTO shift_payments'));
     // ADR-015: el tipo viaja parametrizado (default 'expense'); antes era literal en el SQL.
     assert.ok(insert.statement.includes("'cash'"));
-    assert.deepEqual([insert.params[1], insert.params[2], insert.params[3]], ['shift-1', 60, 'expense']);
+    // The order is optional (a refund names the order it returns); here there is none.
+    assert.deepEqual([insert.params[1], insert.params[2], insert.params[3], insert.params[4]], ['shift-1', null, 60, 'expense']);
     const update = connection.calls.find(({ statement }) => statement.startsWith('UPDATE cash_shifts SET expected_balance'));
     assert.deepEqual(update.params, [40, 'shift-1']);
-    assert.deepEqual(result, { shiftId: 'shift-1', expected_balance: 40, referenceId: 'pay-1' });
+    assert.deepEqual(result, { shiftId: 'shift-1', paymentId: insert.params[0], expected_balance: 40, referenceId: 'pay-1' });
+});
+
+test('a drawer outflow can name the order it belongs to', async () => {
+    const connection = drawerConnection({ inflow: 80 });
+    await recordDrawerOutflow(connection, { amount: 10, orderId: 'order-7' });
+    const insert = connection.calls.find(({ statement }) => statement.startsWith('INSERT INTO shift_payments'));
+    assert.deepEqual([insert.params[1], insert.params[2], insert.params[3]], ['shift-1', 'order-7', 10]);
 });
 
 test('the whole drawer can be paid out, down to zero', async () => {

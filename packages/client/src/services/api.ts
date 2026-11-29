@@ -835,6 +835,15 @@ export const api = {
     cancelClientReturn: (id: string, reason: string) =>
         httpClient.post<{ success: boolean }>(`/api/client-returns/${id}/cancel`, { reason }),
 
+    refundClientReturn: (id: string, payload: {
+        method: "cash" | "transfer";
+        amount: number;
+        cash_register_id?: string;
+        reference?: string;
+        idempotency_key: string;
+    }) =>
+        httpClient.post<{ id: string; amount: number; remaining_amount: number }>(`/api/client-returns/${id}/refunds`, payload),
+
     approveClientReturn: (id: string) =>
         httpClient.post<{ success: boolean; message?: string }>(`/api/client-returns/${id}/approve`),
 
