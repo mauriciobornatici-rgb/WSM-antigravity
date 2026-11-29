@@ -31,10 +31,15 @@ export const openShift = catchAsync(async (req, res) => {
         openingBalance: req.body.opening_balance,
         // The actor is always the authenticated user; a client-supplied opened_by is ignored.
         openedBy: req.user?.id || null,
+        // ADR-035: opening with another amount than the close before counted, above the limit.
+        canApproveDifference: canSuperviseCash(req.user),
         ipAddress: getRequestIp(req)
     });
     res.json(result);
 });
+
+// A manager, an administrator or whoever keeps the books.
+const canSuperviseCash = (user) => hasPermission(user?.role, PERMISSIONS.RETURNS_APPROVE) || hasPermission(user?.role, PERMISSIONS.ACCOUNTING_MANAGE);
 
 export const closeShift = catchAsync(async (req, res) => {
     const result = await cashRegisterService.closeShift(req.params.id, {
@@ -43,7 +48,9 @@ export const closeShift = catchAsync(async (req, res) => {
         // The actor is always the authenticated user; a client-supplied closed_by is ignored.
         closedBy: req.user?.id || null,
         // A cashier closes the shift they opened. Someone else's takes a manager or whoever keeps the books.
-        canCloseOthers: hasPermission(req.user?.role, PERMISSIONS.RETURNS_APPROVE) || hasPermission(req.user?.role, PERMISSIONS.ACCOUNTING_MANAGE),
+        canCloseOthers: canSuperviseCash(req.user),
+        // ADR-035: a difference above the limit of the business is theirs to accept too.
+        canApproveDifference: canSuperviseCash(req.user),
         ipAddress: getRequestIp(req)
     });
     res.json(result);

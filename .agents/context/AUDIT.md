@@ -20,19 +20,22 @@ Revisión de lo mergeado después de `c481d25` (PR #18 y #19) y de la rama `feat
 - **Reintegro** (UX M10 a M12): importe con coma, importe en el botón y lo que queda a favor.
 - **Respaldo:** su antigüedad se mide con una columna que no depende de la zona horaria de la sesión.
 
-**Pendiente de decisión del usuario**
-1. Qué ve el gerente en el control diario: saldos contables y faltantes de caja con el nombre del cajero.
-2. Tope para asentar una diferencia de caja sin el visto de un gerente.
-3. Cuenta del faltante de caja (hoy Gastos generales) y qué hacer con los turnos cerrados con diferencia antes de ADR-034.
-4. Saldo inicial de un turno distinto del último cierre: asentar, justificar o bloquear.
-5. Pérdida por extravío: hoy va a mermas. Alternativa: un crédito contra el transportista o el seguro.
-6. Factura que ya tiene otra nota de crédito: hoy la baja del extraviado se frena.
-7. Reintegro de pedidos cobrados con tarjeta o MercadoPago: hoy solo efectivo o transferencia.
-8. El usuario de la base que corre el respaldo necesita permiso de escritura en `backup_runs`.
+**Decisiones del usuario (2026-11-29, ADR-035)**
+1. El gerente sigue viendo todo el control diario.
+2. Tope para la diferencia de caja: implementado (por defecto $ 5.000, a confirmar el importe).
+3. Cuentas propias de faltante y sobrante de caja: implementado.
+4. Apertura con otro saldo que el último cierre: se asienta la diferencia al abrir (interpretación a confirmar).
+5. Extravío: merma, con reclamo al transportista en seguimiento: implementado.
+
+**Sin decidir**
+- Factura que ya tiene otra nota de crédito: la baja del extraviado se frena.
+- Reintegro de pedidos cobrados con tarjeta o MercadoPago: hoy solo efectivo o transferencia.
+- Turnos cerrados con diferencia antes de ADR-034: no tienen asiento.
+- El usuario de la base que corre el respaldo necesita permiso de escritura en `backup_runs`.
 
 **Pendiente técnico anotado**
 - Reintegro sin cliente: el tope es el total de la devolución, no lo cobrado del pedido (guardián M4). Devolución de un pedido sin facturar: el asiento revierte una venta no registrada (ya existía en `approveReturn`).
-- Sin pruebas de cliente para Control diario, Envíos y Reintegro. `imports.integration.js` falló entero una vez y no se repitió. La cobertura falló una vez por una prueba intermitente.
+- Sin pruebas de cliente para Control diario, Envíos y Reintegro. Intermitente en `qa:integration`: un archivo entero falla sin aserción visible (`imports.integration.js` una vez, `shipments.integration.js` otra) y no se reproduce en 10 corridas seguidas. La cobertura falló una vez por una prueba intermitente.
 - Tablas de Envíos y Devoluciones en pantalla angosta; foco después de dar de baja un envío; "visto" por control.
 
 ## AUD-019 — 2026-11-29 — ADR-030 y ADR-031 (envíos, devoluciones, etapa 0): `guardian-integridad`, `revisor-seguridad`, `revisor-ux` y `auditor-externo`

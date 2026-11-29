@@ -16,14 +16,14 @@ Objetivos del usuario: devoluciones trazadas (no hace falta seguir cada unidad v
 **Plan, hallazgos con evidencia y decisiones: [PLAN_INTEGRAL_2026-11-29](../../docs/execution/PLAN_INTEGRAL_2026-11-29.md).** Leelo antes de seguir.
 
 - Etapas: 0 poner a salvo, 1 base de operación, 2 envíos, 3 devoluciones, 4 contabilidad de uso diario, 5 salida a producción, 6 mantenimiento continuo.
-- **Avance 2026-11-29** (detalle en la sección "Avance" del plan, ADR-030 a ADR-034 y AUD-019/020):
-  - En `main` (`386d4ee`): PR #13 y #16 a #19. **El #19 entró con un job del CI en rojo** (error de proceso, ver AUD-020); lo arregla el PR #20.
-  - Migraciones: 071 a 076 en QA y en las dos bases locales; 077 en QA y en `wsm_sports_erp`.
-  - Rama `feat/cierre-de-caja-y-respaldos` (PR #20): asiento de la diferencia del arqueo (ADR-034), registro de respaldos (077), contador del control diario en el menú y las correcciones de AUD-020 (integridad, seguridad y UX).
-  - Evidencia de la rama: validate 0 (1106 + 123); coverage 95,82/90,30/93,20 (una corrida salió con error por una prueba intermitente y no se repitió); `qa:integration` 182/182; RBAC OK; E2E 6/6; simulación 176/176.
-  - Probado en el navegador: reintegro por transferencia y la pantalla "Control diario" (antes de las correcciones de AUD-020). Sin probar en el navegador: la baja del envío extraviado y los cambios de AUD-020.
-- Próxima acción: mergear el PR #20 con el CI en verde; después 2.5 (transportista, código y novedades de Tiendanube), 3.5 cambio por otro producto y pruebas de cliente de las pantallas nuevas.
-- Esperando al usuario: merge del PR #20; las ocho decisiones de AUD-020; hosting (1.1); transportistas (2.8); mover las credenciales de producción (0.3).
+- **Avance 2026-11-29** (detalle en la sección "Avance" del plan, ADR-030 a ADR-035 y AUD-019/020):
+  - En `main` (`af95a12`): PR #13 y #16 a #20, con el CI en verde.
+  - Migraciones: 071 a 076 en QA y en las dos bases locales; 077 en QA y en `wsm_sports_erp`; 078 solo en QA.
+  - Rama `feat/decisiones-caja-y-reclamos`: decisiones del usuario sobre AUD-020 (ADR-035, migración 078): tope de la diferencia de caja, cuentas propias de faltante y sobrante, diferencia asentada al abrir el turno, reclamo al transportista por el envío extraviado.
+  - Evidencia de la rama: validate 0 (1113 + 123); coverage 95,83/90,30/93,18; `qa:integration` 183/183 (un archivo entero falló una vez sin aserción visible y no se reprodujo en 10 corridas); RBAC OK; E2E 6/6; simulación 176/176.
+  - Sin probar en el navegador: lo de esta rama, la baja del envío extraviado y las correcciones de AUD-020.
+- Próxima acción: mergear el PR de esta rama con el CI en verde y el OK del usuario; después 2.5 (transportista, código y novedades de Tiendanube), 3.5 cambio por otro producto, pruebas de cliente de las pantallas nuevas y editar el tope de caja desde Configuración.
+- Esperando al usuario: merge del PR; confirmar el importe del tope de caja ($ 5.000 por defecto) y la interpretación de la apertura con otro saldo; lo "sin decidir" de AUD-020; hosting (1.1); transportistas (2.8); mover las credenciales de producción (0.3).
 - Regla de trabajo: mirar el resultado de `gh pr checks` antes de mergear, nunca en el mismo comando.
 
 ## Objetivo

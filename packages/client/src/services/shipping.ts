@@ -60,12 +60,16 @@ export type Shipment = {
     notes?: string | null;
     order_customer_name?: string | null;
     order_status?: string | null;
+    /** Reclamo al transportista por un envío extraviado dado de baja. */
+    carrier_claim_status?: "open" | "recovered" | "dismissed" | null;
+    carrier_claim_amount?: number | string | null;
+    carrier_claim_notes?: string | null;
     ordered_at?: string | null;
     external_source?: string | null;
     events?: ShipmentEvent[];
 };
 
-export type ShipmentFilter = "open" | "overdue" | "delivered" | "returned_to_sender" | "lost" | "";
+export type ShipmentFilter = "open" | "overdue" | "claims" | "delivered" | "returned_to_sender" | "lost" | "";
 
 // Novedades que se cargan a mano. La entrega se registra desde el pedido (deja quién recibió).
 export type ShipmentEventStatus = Exclude<ShipmentStatus, "dispatched" | "delivered">;
@@ -91,6 +95,8 @@ export const shippingApi = {
     getShipments: (filters: { status?: string; carrier_id?: string; order_id?: string; q?: string; from?: string; to?: string } = {}) =>
         httpClient.get<Shipment[]>(`/api/shipments${query(filters)}`),
     getShipment: (id: string) => httpClient.get<Shipment>(`/api/shipments/${id}`),
+    updateCarrierClaim: (id: string, data: { status: "open" | "recovered" | "dismissed"; amount?: number; notes?: string }) =>
+        httpClient.put<{ success: boolean }>(`/api/shipments/${id}/carrier-claim`, data),
     writeOffLostShipment: (id: string) =>
         httpClient.post<{ credit_note_number: string | null; total_amount: number }>(`/api/shipments/${id}/write-off`, {}),
 

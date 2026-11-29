@@ -80,6 +80,14 @@ Este registro documenta las decisiones estructurales y de arquitectura que condi
 - **DB remota:** en desarrollo el servidor rechaza un `DB_HOST` no local salvo `ALLOW_REMOTE_DB=true`.
 - **Migraciones nuevas:** permitidas, probadas únicamente en `wsm_qa` (127.0.0.1:33308); las históricas no se editan.
 
+### ADR-035 — Decisiones del usuario sobre AUD-020: caja y envío extraviado (usuario, 2026-11-29)
+- **Gerente y control diario ("dejalo"):** el gerente sigue viendo los saldos contables y los faltantes de caja con el nombre de quien cerró.
+- **Tope de la diferencia de caja ("si por supuesto"):** una diferencia mayor al tope del negocio no la puede asentar un cajero solo: abre o cierra un gerente, un administrador o quien lleva la contabilidad. El tope está en `company_settings.cash_difference_approval_limit` (migración 078). **El importe por defecto, $ 5.000, lo puso el coordinador: el usuario no dijo cuánto.** Todavía no se edita desde Configuración.
+- **Cuenta propia ("si cuenta propia"):** el faltante va a 5.1.02.07 Faltantes de caja y el sobrante a 4.2.01.02 Sobrantes de caja (reemplaza Gastos generales y Otros ingresos de ADR-034).
+- **Saldo inicial distinto del último cierre ("si se abra con un saldo distinto al del ultimo cierre"):** interpretación del coordinador: la caja se puede abrir con otro importe y la diferencia con lo contado en el cierre anterior se asienta al abrir, como faltante o sobrante, con el mismo tope. Queda en `cash_shifts.opening_difference` y el control diario la muestra. Si la intención era otra (por ejemplo, bloquear la apertura), hay que cambiarlo.
+- **Envío extraviado ("merma pero en gestión de reclamo al transportista"):** la baja sigue yendo a mermas y abre un reclamo al transportista en el envío: en gestión, pagó (con el importe) o cerrado sin cobrar. Se sigue desde Envíos (filtro "Reclamos al transportista en gestión") y el control diario lo informa. El reclamo solo se anota: lo que pague el transportista se registra aparte como ingreso de caja o banco, sin asiento automático.
+- **Sin decidir todavía (AUD-020):** factura que ya tiene otra nota de crédito, reintegro de pedidos pagados con tarjeta o MercadoPago, turnos cerrados con diferencia antes de ADR-034 y permiso de escritura del usuario que corre el respaldo.
+
 ### ADR-034 — La diferencia del arqueo se asienta al cerrar el turno (usuario, 2026-11-29)
 - **Decisión del usuario:** "si que se asiente al cerrar el turno".
 - Al cerrar el turno, lo que el conteo dio de menos o de más se asienta en la misma transacción: faltante, Debe Gastos generales (5.1.02.01) y Haber Caja; sobrante, Debe Caja y Haber Otros ingresos (4.2.01.01). Sin diferencia no hay asiento.

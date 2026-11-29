@@ -259,7 +259,7 @@ Mientras tanto, no conviene sumar funciones contables nuevas en compras. La exce
 
 ## 9. Avance
 
-Actualizado el 2026-11-29. PR #13 y PR #16 mergeados en `main` (`1fdf711`) con autorización del usuario; los PR #14 y #15 quedaron incluidos en el #16. Las correcciones de AUD-019 y el reintegro entraron con el PR #17 (`c481d25`). La baja del envío extraviado y el tablero entraron con el PR #18 (`d233cbc`). El control diario entró con el PR #19 (`386d4ee`). El asiento del arqueo, el registro de respaldos y las correcciones de AUD-020 van en `feat/cierre-de-caja-y-respaldos` (PR #20). Estados revisados después de la auditoría externa.
+Actualizado el 2026-11-29. PR #13 y PR #16 mergeados en `main` (`1fdf711`) con autorización del usuario; los PR #14 y #15 quedaron incluidos en el #16. Las correcciones de AUD-019 y el reintegro entraron con el PR #17 (`c481d25`). La baja del envío extraviado y el tablero entraron con el PR #18 (`d233cbc`). El control diario entró con el PR #19 (`386d4ee`). El asiento del arqueo, el registro de respaldos y las correcciones de AUD-020 entraron con el PR #20 (`af95a12`). Las decisiones de caja y el reclamo al transportista (ADR-035, migración 078, solo en QA) van en `feat/decisiones-caja-y-reclamos`. Estados revisados después de la auditoría externa.
 
 | Tarea | Estado | Nota |
 |---|---|---|
@@ -272,7 +272,7 @@ Actualizado el 2026-11-29. PR #13 y PR #16 mergeados en `main` (`1fdf711`) con a
 | 0.7 | Hecho | Pedido inexistente responde 404 en español. |
 | 1.5 | Hecho | Control diario con 17 controles, historial (migración 076), corrida diaria, pantalla y contador en el menú (ADR-033). El respaldo deja registro (migración 077). Falta el aviso fuera de la app (correo o mensaje) y la identidad exacta de la cuenta Clientes. |
 | 2.1 | Hecho | Migración 072: `carriers`, `shipments` y `shipment_events`. Migración 075: cada pedido despachado tiene su envío y los envíos de pedidos terminados o anulados quedan cerrados. Falta correrlas sobre el ensayo de restauración. |
-| 2.2 | En parte | Estados del envío y cierre (entregado, devuelto al remitente, extraviado, anulado). El envío sigue al pedido por todos los caminos. El envío extraviado se da de baja como pérdida con nota de crédito al cliente (ADR-032). |
+| 2.2 | En parte | Estados del envío y cierre (entregado, devuelto al remitente, extraviado, anulado). El envío sigue al pedido por todos los caminos. El envío extraviado se da de baja como pérdida con nota de crédito al cliente (ADR-032) y abre un reclamo al transportista que se sigue hasta cerrarlo (ADR-035). |
 | 2.3 | En parte | Despachar un envío exige transportista y dirección, también si se intenta por cambio de estado; guarda localidad, provincia, código postal, bultos y quién despachó. Falta "quién preparó". |
 | 2.4 | Hecho | La entrega cierra el envío con quién recibió. Novedades con usuario, lugar y hora; intento fallido, devuelto y extraviado exigen el detalle. |
 | 2.5 | En parte | El despacho, la entrega y la anulación que informa Tiendanube ya crean y cierran el envío. Falta traer transportista, código y novedades de Tiendanube. |

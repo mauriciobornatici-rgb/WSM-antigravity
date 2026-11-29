@@ -128,6 +128,17 @@ test('a ledger that differs from what it stands for is red with both figures', a
     }
 });
 
+test('open claims to carriers are informative: none in progress, or how many', async () => {
+    const claims = DAILY_CHECKS.find((check) => check.id === 'carrier_claims_open');
+    const none = await claims.run(fakeDb());
+    assert.equal(none.info, true);
+    assert.equal(none.value, 'Ninguno en gestión');
+    const some = await claims.run(fakeDb({ list: [{ carrier_name: 'Andreani', tracking_code: 'T-1', recipient_name: 'Ana', carrier_claim_updated_at: '2026-11-20' }, {}] }));
+    assert.equal(some.info, true);
+    assert.equal(some.value, '2 en gestión');
+    assert.match(some.detail[0], /Andreani \(T-1\), envío de Ana: en gestión desde el/);
+});
+
 test('the backup: recent is green, old is red, never is red only where people work', async () => {
     const backup = DAILY_CHECKS.find((check) => check.id === 'backup_recent');
     const db = (row) => ({ async query() { return [[row]]; } });

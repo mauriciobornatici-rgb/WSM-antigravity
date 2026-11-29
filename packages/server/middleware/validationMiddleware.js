@@ -338,6 +338,7 @@ export const zodSchemas = {
     carrierUpdate: z.object({ params: z.object({ id: commonSchemas.uuidSchema }), body: commonSchemas.carrierSchema }),
     shipmentFilters: z.object({ query: commonSchemas.shipmentFiltersSchema.optional() }),
     shipmentEvent: z.object({ params: z.object({ id: commonSchemas.uuidSchema }), body: commonSchemas.shipmentEventSchema }),
+    carrierClaim: z.object({ params: z.object({ id: commonSchemas.uuidSchema }), body: commonSchemas.carrierClaimSchema }),
     clientReturnDecision: z.object({
         params: z.object({ id: commonSchemas.uuidSchema }),
         body: commonSchemas.clientReturnDecisionSchema

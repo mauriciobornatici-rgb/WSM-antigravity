@@ -300,6 +300,8 @@ async function main() {
         const opened = await call('POST', `/api/cash-registers/${ctx.register.id}/open`, { opening_balance: 20000 });
         ctx.shift = opened.shift || opened;
         ctx.cashExpected = 20000;
+        // ADR-035: abrir con otro importe que el contado en el cierre anterior se asienta como faltante o sobrante.
+        ctx.openingDifference = Number(ctx.shift.opening_difference || 0);
         check('Turno abierto', Boolean(ctx.shift.id), true);
     });
 
@@ -692,7 +694,7 @@ async function main() {
         check('Mayor Proveedores = saldo del proveedor', -(await ledgerDelta('suppliers')), await supplierBalance());
         const clientsSum = (await clientBalance(ctx.client.id)) + (await clientBalance(ctx.client2.id));
         check('Mayor Deudores = suma de cuentas corrientes de clientes', await ledgerDelta('receivables'), money(clientsSum));
-        check('Mayor Caja = movimiento real de efectivo del turno', await ledgerDelta('cash'), money(ctx.cashExpected - 20000));
+        check('Mayor Caja = movimiento real de efectivo del turno más la diferencia asentada al abrir', await ledgerDelta('cash'), money(ctx.cashExpected - 20000 + ctx.openingDifference));
         check('Mayor Caja 2 = traspasos − pagos desde Caja 2', await ledgerDelta('treasury'), 15000);
         check('Mayor Tarjetas y QR a cobrar = cobros con débito (24.200)', await ledgerDelta('cards'), 24200);
         // ADR-014: acreditación del procesador con comisión

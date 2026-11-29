@@ -56,7 +56,10 @@ test('a lost shipment becomes a return of everything left, as a loss, with the s
     assert.equal(calls.created[0].data.refund_shipping, true);
     assert.deepEqual(calls.approved, ['r1']);
     assert.match(calls.writes[0].sql, /UPDATE orders SET status = 'returned'/);
-    assert.match(calls.writes[1].params[1], /NC-1/);
+    // The claim to the carrier is opened (only if there was none) before the event is logged.
+    assert.match(calls.writes[1].sql, /UPDATE shipments SET carrier_claim_status = 'open'.*carrier_claim_status IS NULL/);
+    assert.deepEqual(calls.writes[1].params, ['u1', 's1']);
+    assert.match(calls.writes[2].params[1], /NC-1/);
     assert.equal(calls.audit[0].action, 'RESOLVE_LOST_SHIPMENT');
     assert.equal(calls.committed, 1);
     assert.equal(calls.released, 1);
@@ -111,7 +114,7 @@ test('an attempt that stopped after the return only closes the order; a failed c
     const result = await done.useCase.execute('s1');
     assert.equal(done.calls.created.length, 0);
     assert.equal(result.return_id, null);
-    assert.equal(done.calls.writes[1].params[1], 'Dado de baja como pérdida.');
+    assert.equal(done.calls.writes[2].params[1], 'Dado de baja como pérdida.');
 
     const failing = build({ updateError: new Error('update failed') });
     await assert.rejects(failing.useCase.execute('s1'), /update failed/);

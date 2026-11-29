@@ -30,3 +30,7 @@ export const addShipmentEvent = catchAsync(async (req, res) => {
 export const writeOffLostShipment = catchAsync(async (req, res) => {
     res.status(201).json(await lostShipmentUseCase.execute(req.params.id, { userId: req.user?.id || null, ipAddress: getRequestIp(req) }));
 });
+
+export const updateCarrierClaim = catchAsync(async (req, res) => {
+    res.json(await shipmentService.updateCarrierClaim(req.params.id, req.body, req.user?.id || null, getRequestIp(req)));
+});
