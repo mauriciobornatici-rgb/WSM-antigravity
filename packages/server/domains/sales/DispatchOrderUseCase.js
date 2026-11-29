@@ -1,5 +1,6 @@
 import pool from '../../config/db.js';
 import auditService from '../../services/audit.service.js';
+import { businessError } from '../../utils/businessError.js';
 
 export class DispatchOrderUseCase {
     constructor(dependencies = {}) {
@@ -15,7 +16,7 @@ export class DispatchOrderUseCase {
             await connection.beginTransaction();
 
             const [orders] = await connection.query('SELECT * FROM orders WHERE id = ? FOR UPDATE', [orderId]);
-            if (orders.length === 0) throw new Error('Order not found');
+            if (orders.length === 0) throw businessError(404, { error: 'order_not_found', message: 'Pedido no encontrado.' });
             const currentStatus = typeof this.normalizeOrderStatus === 'function'
                 ? this.normalizeOrderStatus(orders[0].status)
                 : orders[0].status;

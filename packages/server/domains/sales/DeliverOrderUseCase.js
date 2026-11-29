@@ -1,5 +1,6 @@
 import pool from '../../config/db.js';
 import auditService from '../../services/audit.service.js';
+import { businessError } from '../../utils/businessError.js';
 
 export class DeliverOrderUseCase {
     constructor(dependencies = {}) {
@@ -16,7 +17,7 @@ export class DeliverOrderUseCase {
                 'SELECT * FROM orders WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
                 [orderId]
             );
-            if (orders.length === 0) throw new Error('Order not found');
+            if (orders.length === 0) throw businessError(404, { error: 'order_not_found', message: 'Pedido no encontrado.' });
             if (typeof this.assertOrderTransition === 'function') {
                 this.assertOrderTransition(orders[0].status, 'delivered');
             }

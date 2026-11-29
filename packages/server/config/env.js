@@ -110,6 +110,8 @@ export function buildEnvConfig(environment = process.env, warn = console.warn) {
         dbPort: parsePortEnv(environment, 'DB_PORT', 3306),
         dbHost: String(environment.DB_HOST || '127.0.0.1').trim(),
         allowRemoteDb: parseBooleanEnv(environment, 'ALLOW_REMOTE_DB', false),
+        // Production migrates as its own deployment step (npm -w @wsm/server run migrate), never at start-up.
+        runMigrationsOnStart: parseBooleanEnv(environment, 'RUN_MIGRATIONS_ON_START', !isProduction),
         jwtSecret: environment.JWT_SECRET || '',
         jwtExpiresIn: String(environment.JWT_EXPIRES_IN || '8h').trim(),
         corsOrigins: parseCorsOrigins(environment.CORS_ORIGINS, isDevelopment ? ['http://localhost:5173'] : []),
@@ -124,6 +126,8 @@ export function buildEnvConfig(environment = process.env, warn = console.warn) {
             'API_RATE_LIMIT_MAX',
             isDevelopment ? 1200 : isStaging ? 2000 : 500
         ),
+        // A signed-in user has its own allowance: every device of the shop shares one public IP.
+        apiUserRateLimitMax: parsePositiveIntEnv(environment, 'API_USER_RATE_LIMIT_MAX', 6000),
         loginRateLimitWindowMs: parsePositiveIntEnv(environment, 'LOGIN_RATE_LIMIT_WINDOW_MS', 15 * 60 * 1000),
         loginRateLimitMax: parsePositiveIntEnv(environment, 'LOGIN_RATE_LIMIT_MAX', 8),
         appBaseUrl: String(environment.APP_BASE_URL || (isDevelopment ? 'http://localhost:5173' : '')).trim(),
