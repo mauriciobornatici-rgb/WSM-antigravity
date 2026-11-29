@@ -705,6 +705,13 @@ export const api = {
             shipping_address?: string;
             recipient_name?: string;
             recipient_dni?: string;
+            // Plan integral, etapa 2: un envío lleva transportista y destino.
+            carrier_id?: string;
+            recipient_phone?: string;
+            city?: string;
+            province?: string;
+            postal_code?: string;
+            packages?: number;
         }
     ) => httpClient.put<Order>(`/api/orders/${id}/dispatch`, data),
 

@@ -15,6 +15,7 @@ import { PERMISSIONS } from "@wsm/common"
 const Dashboard = lazy(() => import("@/pages/Dashboard"));
 const InventoryPage = lazy(() => import("@/pages/Inventory"));
 const PickingPage = lazy(() => import("@/pages/Picking"));
+const ShipmentsPage = lazy(() => import("@/pages/Shipments"));
 const StockControlPage = lazy(() => import("@/pages/StockControl"));
 const POSPage = lazy(() => import("@/pages/POS"));
 const OrdersPage = lazy(() => import("@/pages/Orders"));
@@ -94,6 +95,15 @@ function App() {
                     element={
                       <ProtectedRoute permission={PERMISSIONS.INVENTORY_MANAGE}>
                         <InventoryPage />
+                      </ProtectedRoute>
+                    }
+                  />
+
+                  <Route
+                    path="/shipments"
+                    element={
+                      <ProtectedRoute permission={PERMISSIONS.ORDERS_READ}>
+                        <ShipmentsPage />
                       </ProtectedRoute>
                     }
                   />
