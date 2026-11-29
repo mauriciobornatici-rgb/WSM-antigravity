@@ -19,7 +19,8 @@ router.get('/controls/history', canRead, catchAsync(async (req, res) => {
 }));
 
 router.post('/controls/run', canRun, catchAsync(async (req, res) => {
-    res.status(201).json(await dailyControl.run({ trigger: 'manual', userId: req.user?.id || null }));
+    const run = await dailyControl.runManual({ userId: req.user?.id || null });
+    res.status(run.reused ? 200 : 201).json(run);
 }));
 
 export default router;

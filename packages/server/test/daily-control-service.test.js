@@ -51,7 +51,7 @@ test('a run keeps what each control found; a control that breaks counts as not p
     assert.equal(db.sessions.length, 4);
     for (const statements of db.sessions) {
         assert.match(statements[2], /START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY/);
-        assert.deepEqual(statements.slice(-3), ['ROLLBACK', 'SET SESSION max_execution_time = 0', 'released']);
+        assert.deepEqual(statements.slice(-3), ['ROLLBACK', 'SET SESSION max_execution_time = DEFAULT', 'released']);
     }
 });
 
@@ -103,6 +103,20 @@ test('latest and history present the stored runs', async () => {
     assert.equal(await new DailyControlService({ db: fakeDb(), checks: [] }).latest(), null);
     assert.deepEqual(await service.history(500), [{ ...stored, ok: true }]);
     assert.deepEqual(await service.history('x'), [{ ...stored, ok: true }]);
+});
+
+test('a run asked by hand reuses the run made a moment ago', async () => {
+    const check = { id: 'a', label: 'A', group: 'G', run: async () => ({ ok: true }) };
+    const stored = { id: 'r1', ok: 1, failed_count: 0, started_at: '2026-11-29T09:59:00Z', results: '[]' };
+    const recent = await new DailyControlService({ db: fakeDb({ rows: [stored] }), checks: [check], now: at('2026-11-29T10:00:00Z') }).runManual({ userId: 'u1' });
+    assert.deepEqual([recent.id, recent.reused], ['r1', true]);
+    const old = fakeDb({ rows: [{ ...stored, started_at: '2026-11-29T09:00:00Z' }] });
+    const fresh = await new DailyControlService({ db: old, checks: [check], now: at('2026-11-29T10:00:00Z') }).runManual({ userId: 'u1' });
+    assert.equal(fresh.reused, undefined);
+    assert.deepEqual([fresh.trigger_source, fresh.user_id], ['manual', 'u1']);
+    assert.equal(old.writes.length, 1);
+    const first = await new DailyControlService({ db: fakeDb(), checks: [check] }).runManual();
+    assert.equal(first.trigger_source, 'manual');
 });
 
 test('the scheduler runs only when the last run is a day old', async () => {

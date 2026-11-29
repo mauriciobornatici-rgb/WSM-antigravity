@@ -129,7 +129,7 @@ class CashRegisterService {
     }
 
     // The actor (`closedBy`) is always the authenticated user, never the request body.
-    async closeShift(shiftId, { actualBalance, notes, closedBy, ipAddress }) {
+    async closeShift(shiftId, { actualBalance, notes, closedBy, ipAddress, canCloseOthers = true }) {
         const connection = await pool.getConnection();
 
         try {
@@ -143,6 +143,13 @@ class CashRegisterService {
             const shift = shifts[0];
             if (shift.status !== 'open') {
                 throw businessError(409, { error: 'already_closed', message: 'El turno ya esta cerrado' });
+            }
+            if (!canCloseOthers && shift.opened_by && shift.opened_by !== closedBy) {
+                // The count is posted to the ledger: it is not for someone who did not hold the drawer.
+                throw businessError(403, {
+                    error: 'not_your_shift',
+                    message: 'Este turno lo abrió otra persona: lo cierra quien lo abrió, un gerente o quien lleva la contabilidad.',
+                });
             }
 
             const summary = await calculateShiftExpectedBalance(connection, shiftId);

@@ -104,8 +104,8 @@ test('ARCA: configured with nothing pending is green, not configured does not ap
     };
     const found = await arca.run(alerts);
     assert.equal(found.ok, false);
-    assert.match(found.value, /2 en conflicto · 2 sin CAE · 2 rechazadas · 2 esperando/);
-    assert.match(found.detail[0], /Factura B 0003-00000012: conflicto con ARCA/);
+    assert.match(found.value, /2 en conflicto · 2 sin autorizar · 2 rechazadas · 2 esperando/);
+    assert.match(found.detail[0], /Factura B 0003-00000012: en conflicto con ARCA/);
     assert.match(found.detail[1], /Nota de crédito .*para revisar/);
     assert.doesNotMatch(found.detail.join(' '), /secreto/);
 });

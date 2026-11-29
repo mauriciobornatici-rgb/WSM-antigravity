@@ -21,8 +21,25 @@ class LostShipmentUseCase {
         this.audit = audit;
     }
 
-    async execute(shipmentId, { userId = null, ipAddress = null } = {}) {
-        const [shipments] = await this.db.query('SELECT id, order_id, status FROM shipments WHERE id = ? LIMIT 1', [shipmentId]);
+    async execute(shipmentId, options = {}) {
+        // The shipment row stays locked from the first check to the last write: a second request
+        // (a double click) waits and then finds the order already returned.
+        const connection = await this.db.getConnection();
+        try {
+            await connection.beginTransaction();
+            const result = await this._writeOff(connection, shipmentId, options);
+            await connection.commit();
+            return result;
+        } catch (error) {
+            await connection.rollback();
+            throw error;
+        } finally {
+            connection.release();
+        }
+    }
+
+    async _writeOff(connection, shipmentId, { userId = null, ipAddress = null } = {}) {
+        const [shipments] = await connection.query('SELECT id, order_id, status FROM shipments WHERE id = ? FOR UPDATE', [shipmentId]);
         const shipment = shipments[0];
         if (!shipment) throw businessError(404, { error: 'shipment_not_found', message: 'Envío no encontrado.' });
         if (shipment.status !== 'lost') {
@@ -53,6 +70,19 @@ class LostShipmentUseCase {
             });
         }
 
+        // A return still waiting for its decision would be left behind for good: the order ends
+        // as returned and a return of a returned order can no longer be approved.
+        const [waiting] = await this.db.query(
+            "SELECT id FROM client_returns WHERE order_id = ? AND deleted_at IS NULL AND status = 'pending' LIMIT 1",
+            [order.id]
+        );
+        if (waiting.length > 0) {
+            throw businessError(409, {
+                error: 'return_pending',
+                message: 'Este pedido tiene una devolución pendiente: aprobala, rechazala o anulala antes de dar de baja el envío.',
+            });
+        }
+
         // What is left to give back of each product (earlier returns already count).
         const [lines] = await this.db.query(
             `SELECT oi.product_id, SUM(oi.quantity) AS quantity FROM order_items oi WHERE oi.order_id = ? GROUP BY oi.product_id`,
@@ -71,8 +101,21 @@ class LostShipmentUseCase {
             .map((line) => ({ product_id: line.product_id, quantity: Number(line.quantity || 0) - (returnedByProduct.get(line.product_id) || 0) }))
             .filter((item) => item.quantity > 0)
             .map((item) => ({ ...item, condition_status: 'loss', reason_code: 'other', item_condition: 'damaged' }));
-        // Nothing left to give back: an earlier attempt already made the return and stopped
-        // before closing the order. Only the closing is left.
+        // Nothing left to give back. Either an earlier attempt made the return and stopped before
+        // closing the order (only the closing is left), or the customer already returned everything:
+        // then nothing was lost and there is nothing to write off.
+        if (items.length === 0) {
+            const [earlier] = await this.db.query(
+                "SELECT id FROM client_returns WHERE order_id = ? AND deleted_at IS NULL AND status = 'approved' AND channel = ? LIMIT 1",
+                [order.id, LOST_SHIPMENT_CHANNEL]
+            );
+            if (earlier.length === 0) {
+                throw businessError(409, {
+                    error: 'nothing_to_write_off',
+                    message: 'Todo lo de este pedido ya figura devuelto por el cliente: no queda mercadería para dar de baja.',
+                });
+            }
+        }
         let created = { id: null };
         let approved = { credit_note_id: null, credit_note_number: null, total_amount: 0 };
         if (items.length > 0) {
@@ -93,10 +136,7 @@ class LostShipmentUseCase {
             }
         }
 
-        const connection = await this.db.getConnection();
-        try {
-            await connection.beginTransaction();
-            await connection.query("UPDATE orders SET status = 'returned' WHERE id = ? AND status = 'dispatched'", [order.id]);
+        await connection.query("UPDATE orders SET status = 'returned' WHERE id = ? AND status = 'dispatched'", [order.id]);
             await connection.query(
                 `INSERT INTO shipment_events (id, shipment_id, status, occurred_at, description, source, user_id)
                  VALUES (UUID(), ?, 'lost', NOW(), ?, 'system', ?)`,
@@ -112,13 +152,6 @@ class LostShipmentUseCase {
                 new_values: { order_id: order.id, return_id: created.id, credit_note_id: approved.credit_note_id, total_amount: approved.total_amount },
                 ip_address: ipAddress,
             }, connection);
-            await connection.commit();
-        } catch (error) {
-            await connection.rollback();
-            throw error;
-        } finally {
-            connection.release();
-        }
         return {
             shipment_id: shipmentId,
             order_id: order.id,

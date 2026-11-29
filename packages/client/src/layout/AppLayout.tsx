@@ -201,7 +201,9 @@ export default function AppLayout() {
                                                     <span className="sr-only">
                                                         {item.href === "/invoices"
                                                             ? `${badgeLabel} ${badge === 1 ? "alerta" : "alertas"} de ARCA`
-                                                            : `${badgeLabel} ${badge === 1 ? "pendiente" : "pendientes"} de revisión`}
+                                                            : item.href === "/control"
+                                                                ? `${badgeLabel} ${badge === 1 ? "control para revisar" : "controles para revisar"}`
+                                                                : `${badgeLabel} ${badge === 1 ? "pendiente" : "pendientes"} de revisión`}
                                                     </span>
                                                 </span>
                                             )}

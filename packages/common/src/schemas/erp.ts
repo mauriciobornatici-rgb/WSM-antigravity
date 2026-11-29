@@ -667,7 +667,8 @@ export const cashShiftOpenSchema = z.object({
 });
 
 export const cashShiftCloseSchema = z.object({
-  actual_balance: z.coerce.number().min(0),
+  // Bounded: the difference with what was expected is posted to the ledger when the shift closes.
+  actual_balance: z.coerce.number().min(0).max(999999999.99),
   notes: z.string().nullable().optional(),
   closed_by: optionalUuidSchema,
 });

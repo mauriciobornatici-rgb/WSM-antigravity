@@ -7,6 +7,7 @@ const CHECK_TIMEOUT_MS = 30_000;
 // The query itself is cut a little before the wait gives up.
 const QUERY_TIMEOUT_MS = 25_000;
 const HISTORY_LIMIT = 60;
+const MANUAL_RUN_MIN_MINUTES = 3;
 
 const withTimeout = (promise, ms) => new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('El control tardó demasiado y se cortó.')), ms);
@@ -41,6 +42,18 @@ export class DailyControlService {
         return this.running;
     }
 
+    /**
+     * A run asked by a person. Every control reads whole tables: asked again within a few
+     * minutes, it answers the run just made instead of loading the database again.
+     */
+    async runManual({ userId = null, minMinutes = MANUAL_RUN_MIN_MINUTES } = {}) {
+        const latest = await this.latest();
+        if (latest && this.now().getTime() - new Date(latest.started_at).getTime() < minMinutes * 60 * 1000) {
+            return { ...latest, reused: true };
+        }
+        return this.run({ trigger: 'manual', userId });
+    }
+
     async _onSnapshot(check) {
         const connection = await this.db.getConnection();
         try {
@@ -51,7 +64,7 @@ export class DailyControlService {
         } finally {
             // The pool keeps session variables: leave the connection as it was.
             await connection.query('ROLLBACK').catch(() => {});
-            await connection.query('SET SESSION max_execution_time = 0').catch(() => {});
+            await connection.query('SET SESSION max_execution_time = DEFAULT').catch(() => {});
             connection.release();
         }
     }

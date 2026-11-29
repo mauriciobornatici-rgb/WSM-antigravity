@@ -233,6 +233,16 @@ test('ADR-034: closing a shift posts what the count missed or found over, and no
     const exact = await openShift();
     await cashRegisterService.closeShift(exact, { actualBalance: 100, closedBy: null });
     assert.deepEqual(await postedLines('cash_shift_close', exact), {});
+    // Someone who did not open the shift closes it only with the right to (a manager, the books).
+    const someoneElse = await openShift();
+    const opener = crypto.randomUUID();
+    await pool.query('UPDATE cash_shifts SET opened_by = ? WHERE id = ?', [opener, someoneElse]);
+    await assert.rejects(
+        () => cashRegisterService.closeShift(someoneElse, { actualBalance: 0, closedBy: crypto.randomUUID(), canCloseOthers: false }),
+        (err) => err.statusCode === 403 && err.responseBody.error === 'not_your_shift'
+    );
+    assert.deepEqual(await postedLines('cash_shift_close', someoneElse), {});
+    await cashRegisterService.closeShift(someoneElse, { actualBalance: 100, closedBy: opener, canCloseOthers: false });
     // A shift closes once: the difference is never posted twice.
     await assert.rejects(
         () => cashRegisterService.closeShift(short, { actualBalance: 100, closedBy: null }),

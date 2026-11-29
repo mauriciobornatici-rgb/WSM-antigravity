@@ -4,11 +4,14 @@ import { LostShipmentUseCase } from '../domains/shipping/LostShipmentUseCase.js'
 
 // A fake database answering by the table each query reads.
 function build({ shipment = { id: 's1', order_id: 'o1', status: 'lost' }, order = { id: 'o1', status: 'dispatched', invoice_id: 'i1', payment_method: 'cash' },
-    creditSplits = [], lines = [{ product_id: 'p1', quantity: 2 }], returned = [], approveError = null, updateError = null } = {}) {
+    creditSplits = [], lines = [{ product_id: 'p1', quantity: 2 }], returned = [], approveError = null, updateError = null,
+    waiting = [], earlier = [] } = {}) {
     const calls = { created: [], approved: [], closed: [], writes: [], audit: [], committed: 0, rolledBack: 0, released: 0 };
     const connection = {
         beginTransaction: async () => {},
         query: async (sql, params) => {
+            // The shipment row is read and locked on the connection that holds the operation.
+            if (sql.includes('FROM shipments')) { calls.locked = /FOR UPDATE/.test(sql); return [shipment ? [shipment] : []]; }
             if (updateError && sql.includes('UPDATE orders')) throw updateError;
             calls.writes.push({ sql, params });
             return [[]];
@@ -19,7 +22,8 @@ function build({ shipment = { id: 's1', order_id: 'o1', status: 'lost' }, order 
     };
     const db = {
         query: async (sql) => {
-            if (sql.includes('FROM shipments')) return [shipment ? [shipment] : []];
+            if (sql.includes("status = 'pending'")) return [waiting];
+            if (sql.includes("status = 'approved' AND channel")) return [earlier];
             if (sql.includes('FROM orders')) return [order ? [order] : []];
             if (sql.includes('FROM order_payments')) return [creditSplits];
             if (sql.includes('FROM client_return_items')) return [returned];
@@ -56,6 +60,7 @@ test('a lost shipment becomes a return of everything left, as a loss, with the s
     assert.equal(calls.audit[0].action, 'RESOLVE_LOST_SHIPMENT');
     assert.equal(calls.committed, 1);
     assert.equal(calls.released, 1);
+    assert.equal(calls.locked, true);
     assert.deepEqual(result, { shipment_id: 's1', order_id: 'o1', return_id: 'r1', credit_note_id: 'cn1', credit_note_number: 'NC-1', total_amount: 242 });
 });
 
@@ -76,6 +81,16 @@ test('a sale on account that was never invoiced has to be invoiced first', async
     assert.equal(calls.approved.length, 1);
 });
 
+test('a return waiting for its decision blocks the write-off, and so does an order the customer returned whole', async () => {
+    const pending = build({ waiting: [{ id: 'r9' }] });
+    await rejects(pending.useCase.execute('s1'), 409, 'return_pending');
+    assert.equal(pending.calls.created.length, 0);
+    assert.equal(pending.calls.rolledBack, 1);
+    const whole = build({ returned: [{ product_id: 'p1', quantity: 2 }] });
+    await rejects(whole.useCase.execute('s1'), 409, 'nothing_to_write_off');
+    assert.equal(whole.calls.writes.length, 0);
+});
+
 test('a return that cannot be approved is annulled and the error surfaces', async () => {
     const { useCase, calls } = build({ approveError: new Error('approve failed') });
     await assert.rejects(useCase.execute('s1'), /approve failed/);
@@ -84,7 +99,7 @@ test('a return that cannot be approved is annulled and the error surfaces', asyn
 });
 
 test('an attempt that stopped after the return only closes the order; a failed closing rolls back', async () => {
-    const done = build({ returned: [{ product_id: 'p1', quantity: 2 }] });
+    const done = build({ returned: [{ product_id: 'p1', quantity: 2 }], earlier: [{ id: 'r0' }] });
     const result = await done.useCase.execute('s1');
     assert.equal(done.calls.created.length, 0);
     assert.equal(result.return_id, null);

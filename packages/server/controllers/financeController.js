@@ -1,4 +1,5 @@
 import catchAsync from '../utils/catchAsync.js';
+import { hasPermission, PERMISSIONS } from '@wsm/common';
 import getRequestIp from '../utils/requestIp.js';
 import financeService from '../services/finance.service.js';
 import cashRegisterService from '../services/cashRegister.service.js';
@@ -41,6 +42,8 @@ export const closeShift = catchAsync(async (req, res) => {
         notes: req.body.notes,
         // The actor is always the authenticated user; a client-supplied closed_by is ignored.
         closedBy: req.user?.id || null,
+        // A cashier closes the shift they opened. Someone else's takes a manager or whoever keeps the books.
+        canCloseOthers: hasPermission(req.user?.role, PERMISSIONS.RETURNS_APPROVE) || hasPermission(req.user?.role, PERMISSIONS.ACCOUNTING_MANAGE),
         ipAddress: getRequestIp(req)
     });
     res.json(result);

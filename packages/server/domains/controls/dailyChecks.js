@@ -50,8 +50,8 @@ function compare(ledger, subledger, { ledgerName, subledgerName }) {
 const inventoryValuation = {
     id: 'inventory_valuation',
     group: 'Stock y contabilidad',
-    label: 'El inventario contable coincide con el stock valuado al costo',
-    hint: 'La cuenta Mercaderías y el stock por su costo no dan lo mismo. Avisá a quien mantiene el sistema: hay un movimiento de stock sin su asiento, o al revés.',
+    label: 'El valor del stock en la contabilidad coincide con el stock al costo',
+    hint: 'La contabilidad y el stock no dan el mismo valor. Primero cargá el costo de los productos que figuren abajo sin costo. Si la diferencia sigue, avisá a quien mantiene el sistema: no se corrige a mano.',
     async run(db) {
         const settings = await one(db, 'SELECT inventory_valuation_since AS since FROM company_settings ORDER BY id LIMIT 1');
         if (!settings.since) {
@@ -71,7 +71,8 @@ const inventoryValuation = {
             [UNVALUED_LOCATIONS]);
         return {
             ...compare(ledger, stock.value, { ledgerName: 'Contabilidad', subledgerName: 'stock' }),
-            detail: withoutCost.map((row) => `${product(row)}: ${num(row.quantity)} en stock y sin costo cargado`),
+            // Listed only when the figures differ: on a green row it would read as a problem.
+            detail: cents(ledger) === cents(stock.value) ? [] : withoutCost.map((row) => `${product(row)}: ${num(row.quantity)} en stock y sin costo cargado`),
         };
     },
 };
@@ -79,8 +80,8 @@ const inventoryValuation = {
 const goodsToInvoice = {
     id: 'goods_to_invoice',
     group: 'Stock y contabilidad',
-    label: 'La mercadería recibida sin facturar coincide con los remitos pendientes',
-    hint: 'Lo que la contabilidad dice que falta facturar no coincide con los remitos. Revisá los remitos del detalle en Recepciones.',
+    label: 'La mercadería recibida y todavía sin facturar coincide con los remitos pendientes',
+    hint: 'La contabilidad dice que falta facturar un importe distinto del que suman los remitos pendientes. Revisá en Recepciones los remitos de abajo: puede faltar una factura de compra o haber una cargada de más. Si no la encontrás, avisá a quien mantiene el sistema.',
     async run(db) {
         const pendingSql = 'GREATEST(ri.quantity_received - COALESCE(ri.invoiced_quantity, 0) - COALESCE(ri.returned_quantity, 0), 0) * ri.unit_cost';
         const bridged = "SELECT je.reference_id FROM journal_entries je WHERE je.reference_type = 'goods_received'";
@@ -100,8 +101,8 @@ const goodsToInvoice = {
 const creditNotesToReceive = {
     id: 'credit_notes_to_receive',
     group: 'Stock y contabilidad',
-    label: 'Las notas de crédito a recibir de proveedores coinciden con las facturas',
-    hint: 'Lo que la contabilidad espera recibir en notas de crédito no coincide con las facturas de compra. Revisá las facturas del detalle.',
+    label: 'Las notas de crédito que esperamos de proveedores coinciden con las facturas de compra',
+    hint: 'Lo que esperamos recibir de los proveedores en notas de crédito no coincide con lo que falta según las facturas de compra. Revisá las facturas de abajo: cargá la nota de crédito que llegó o corregí la factura.',
     async run(db) {
         const ledger = await ledgerBalance(db, ACCOUNTS.CREDIT_NOTES_TO_RECEIVE, 'debit');
         const pending = await one(db,
@@ -131,8 +132,8 @@ const creditNotesToReceive = {
 const journalBalanced = {
     id: 'journal_balanced',
     group: 'Stock y contabilidad',
-    label: 'Todos los asientos están balanceados',
-    hint: 'Hay asientos donde el Debe y el Haber no suman lo mismo. No se corrigen a mano: avisá a quien mantiene el sistema.',
+    label: 'Todos los asientos contables suman igual en el Debe y en el Haber',
+    hint: 'Hay asientos contables donde el Debe y el Haber no suman lo mismo. No se corrigen a mano: avisá hoy a quien mantiene el sistema y pasale los números de abajo.',
     async run(db) {
         const unbalanced = `SELECT je.entry_number, je.date, je.reference_type,
                     COALESCE(SUM(l.debit), 0) AS total_debit, COALESCE(SUM(l.credit), 0) AS total_credit, COUNT(l.id) AS line_count
@@ -161,7 +162,7 @@ const stockNonNegative = {
     id: 'stock_non_negative',
     group: 'Stock y contabilidad',
     label: 'No hay stock negativo ni reservas mayores que el stock',
-    hint: 'Contá esos productos en el depósito y corregí el stock con un conteo.',
+    hint: 'Contá esos productos en el depósito y corregí el stock con un conteo en Control de stock.',
     async run(db) {
         const where = 'i.quantity IS NULL OR i.quantity < 0 OR i.reserved_quantity < 0 OR i.reserved_quantity > i.quantity';
         const count = await one(db, `SELECT COUNT(*) AS n FROM inventory i WHERE ${where}`);
@@ -182,7 +183,7 @@ const stockMatchesMovements = {
     id: 'stock_matches_movements',
     group: 'Stock y contabilidad',
     label: 'El stock de cada producto coincide con sus movimientos',
-    hint: 'El stock de esos productos no surge de sus entradas y salidas: algo cambió el stock sin dejar movimiento. Contá esos productos y avisá a quien mantiene el sistema.',
+    hint: 'El stock de estos productos no coincide con la suma de sus entradas y salidas: algo lo cambió sin dejar registro. Contá cada producto en el depósito. Si el conteo da otra cosa, corregilo con un conteo. Si da lo que dice el sistema, avisá a quien mantiene el sistema.',
     async run(db) {
         const sql = `WITH st AS (SELECT product_id, SUM(quantity) AS stock FROM inventory GROUP BY product_id),
             mv AS (SELECT product_id,
@@ -210,8 +211,8 @@ const stockMatchesMovements = {
 const reservationsMatchAllocations = {
     id: 'reservations_match_allocations',
     group: 'Stock y contabilidad',
-    label: 'Lo reservado coincide con los pedidos pendientes',
-    hint: 'Hay stock reservado que ningún pedido pendiente explica, o al revés. Queda sin poder venderse: avisá a quien mantiene el sistema.',
+    label: 'La mercadería apartada coincide con los pedidos pendientes',
+    hint: 'Hay mercadería apartada para pedidos que ya no existen, o apartada de menos. La que quedó apartada no se puede vender. Avisá a quien mantiene el sistema y pasale los productos de abajo.',
     async run(db) {
         const sql = `SELECT p.sku, p.name, i.location, i.reserved_quantity, COALESCE(a.allocated, 0) AS allocated
              FROM inventory i
@@ -243,7 +244,7 @@ const reservationsMatchAllocations = {
 const clientsLedger = {
     id: 'clients_ledger',
     group: 'Cuentas y cajas',
-    label: 'Cuenta Clientes y saldos de clientes',
+    label: 'Lo que figura a cobrar en la contabilidad y los saldos de los clientes',
     async run(db) {
         // Not equal by design: sales on account not yet invoiced count for the customer and not
         // for the ledger, collections of uninvoiced orders sit in advances, and invoices to final
@@ -253,7 +254,11 @@ const clientsLedger = {
         const balances = await one(db, `SELECT COALESCE(SUM(${CLIENT_BALANCE_SQL}), 0) AS total FROM clients c ${CLIENT_BALANCE_JOINS}`);
         return {
             info: true,
-            value: `Contabilidad ${money(ledger)} · anticipos ${money(advances)} · saldos de clientes ${money(balances.total)}. Es informativo: pueden diferir por ventas en cuenta corriente sin facturar y ventas a consumidor final.`,
+            value: `Contabilidad ${money(ledger)} · saldos de clientes ${money(balances.total)}`,
+            detail: [
+                `Cobros anticipados de pedidos sin facturar: ${money(advances)}`,
+                'Los dos importes pueden diferir por ventas en cuenta corriente sin facturar y por ventas a consumidor final. No hace falta que coincidan.',
+            ],
         };
     },
 };
@@ -261,8 +266,8 @@ const clientsLedger = {
 const suppliersLedger = {
     id: 'suppliers_ledger',
     group: 'Cuentas y cajas',
-    label: 'La cuenta Proveedores coincide con los saldos de los proveedores',
-    hint: 'Lo que la contabilidad dice que se debe a proveedores no coincide con la suma de sus cuentas corrientes. Avisá a quien mantiene el sistema.',
+    label: 'Lo que se debe a proveedores coincide con sus cuentas corrientes',
+    hint: 'Lo que la contabilidad dice que se les debe a los proveedores no coincide con la suma de sus cuentas corrientes. Avisá a quien mantiene el sistema y pasale los importes.',
     async run(db) {
         const ledger = await ledgerBalance(db, ACCOUNTS.SUPPLIERS, 'credit');
         const balances = await one(db, 'SELECT COALESCE(SUM(account_balance), 0) AS total FROM suppliers');
@@ -300,7 +305,7 @@ const cashShiftDifferences = {
     id: 'cash_shift_differences',
     group: 'Cuentas y cajas',
     label: 'Los arqueos de caja cerraron sin diferencias',
-    hint: 'Revisá con quien cerró la caja a qué se debe la diferencia. Se muestran los cierres del último día.',
+    hint: 'Preguntale a quien cerró la caja a qué se debe la diferencia. La diferencia ya quedó anotada en la contabilidad al cerrar. Acá se ven los cierres del último día.',
     // A fixed day, not "since the run before": running the control again must not hide a difference.
     async run(db) {
         const [rows] = await db.query(
@@ -324,17 +329,17 @@ const cashShiftDifferences = {
 // ---- 9: ARCA (ArcaAuthorizationService.listAlerts, the same alerts as the dashboard) ----
 
 const ARCA_ALERT_TEXT = {
-    conflict: 'conflicto con ARCA',
+    conflict: 'en conflicto con ARCA (lo resuelve el administrador)',
     stuck: 'esperando respuesta de ARCA',
     rejected: 'rechazada por ARCA',
-    unauthorized: 'sin CAE hace más de un día',
+    unauthorized: 'sin autorizar por ARCA hace más de un día',
 };
 
 const arcaAlerts = {
     id: 'arca_alerts',
     group: 'Facturación y tienda online',
-    label: 'Las facturas electrónicas tienen su CAE',
-    hint: 'Entrá a Facturación para autorizar o resolver esos comprobantes. Un conflicto lo resuelve el administrador.',
+    label: 'Las facturas electrónicas están autorizadas por ARCA',
+    hint: 'Entrá a Facturación y buscá los comprobantes de abajo: pedí de nuevo la autorización o resolvelos desde ahí. Si figura en conflicto, lo resuelve el administrador.',
     async run(db) {
         const settings = await one(db, 'SELECT arca_configured_at FROM company_settings ORDER BY id LIMIT 1');
         const alerts = await new ArcaAuthorizationService({ db }).listAlerts();
@@ -342,11 +347,11 @@ const arcaAlerts = {
         if (total === 0) {
             return settings.arca_configured_at
                 ? { ok: true, value: null }
-                : { skip: true, value: 'La facturación electrónica con ARCA todavía no está configurada.' };
+                : { skip: true, value: 'Todavía no se usa la facturación electrónica de ARCA.' };
         }
         const parts = [
             alerts.conflicts ? `${alerts.conflicts} en conflicto` : null,
-            alerts.unauthorized ? `${alerts.unauthorized} sin CAE` : null,
+            alerts.unauthorized ? `${alerts.unauthorized} sin autorizar` : null,
             alerts.rejected ? `${alerts.rejected} ${alerts.rejected === 1 ? 'rechazada' : 'rechazadas'}` : null,
             alerts.stuck ? `${alerts.stuck} esperando respuesta` : null,
         ].filter(Boolean);
@@ -367,13 +372,23 @@ async function tiendanubeState(db) {
     return { configured: true, connected: (settings.tiendanube_connection_status || 'connected') === 'connected' };
 }
 
+const WEBHOOK_EVENT_TEXT = {
+    'order/created': 'Pedido nuevo',
+    'order/updated': 'Pedido modificado',
+    'order/paid': 'Pago de un pedido',
+    'order/cancelled': 'Pedido anulado',
+    'order/fulfilled': 'Pedido despachado',
+    'order/packed': 'Pedido preparado',
+    'product/updated': 'Producto modificado',
+};
+
 const NO_ONLINE_SHOP = { skip: true, value: 'La tienda online (Tiendanube) no está conectada.' };
 
 const tiendanubeWebhooks = {
     id: 'tiendanube_webhooks',
     group: 'Facturación y tienda online',
-    label: 'Los avisos de Tiendanube se procesaron',
-    hint: 'Hay pedidos o cambios de la tienda online que no entraron. Revisá en Tienda online y avisá a quien mantiene el sistema.',
+    label: 'Los pedidos y cambios de Tiendanube entraron al sistema',
+    hint: 'Hay pedidos o cambios de la tienda online que no entraron. Revisá en Tienda online si falta algún pedido y avisá a quien mantiene el sistema.',
     async run(db) {
         const state = await tiendanubeState(db);
         if (!state.configured) return NO_ONLINE_SHOP;
@@ -395,7 +410,8 @@ const tiendanubeWebhooks = {
         return {
             ok: false,
             value: [dead ? `${dead} fallidos esta semana` : null, stuck ? `${stuck} trabados` : null].filter(Boolean).join(' · '),
-            detail: rows.map((row) => `${row.event || 'Aviso'} del ${day(row.created_at)}: ${row.status === 'failed' ? (row.error || 'falló') : 'sin procesar'}`),
+            // The event name and the error text are technical: only what happened, in words.
+            detail: rows.map((row) => `${WEBHOOK_EVENT_TEXT[row.event] || 'Aviso de la tienda'} del ${day(row.created_at)}: ${row.status === 'failed' ? 'no entró' : 'sin procesar todavía'}`),
         };
     },
 };
@@ -404,7 +420,7 @@ const tiendanubeStock = {
     id: 'tiendanube_stock',
     group: 'Facturación y tienda online',
     label: 'El stock se publica en Tiendanube',
-    hint: 'Esos productos no muestran en la tienda online el stock real. Revisá su vínculo en Tienda online.',
+    hint: 'En la tienda online estos productos no muestran el stock real. Revisá su vínculo en Tienda online; si no alcanza, avisá a quien mantiene el sistema.',
     async run(db) {
         const state = await tiendanubeState(db);
         if (!state.configured) return NO_ONLINE_SHOP;
@@ -459,7 +475,7 @@ const shipmentsLostUnresolved = {
     id: 'shipments_lost_unresolved',
     group: 'Envíos',
     label: 'Los envíos extraviados están dados de baja',
-    hint: 'Dalos de baja en Envíos: la mercadería queda como pérdida y al cliente se le acredita el pedido.',
+    hint: 'Dalos de baja en Envíos: la mercadería queda como pérdida y al cliente se le acredita el pedido. Lo hace un gerente o administrador.',
     async run(db) {
         const [rows] = await db.query(
             `SELECT s.recipient_name, s.carrier_name, s.order_id, s.updated_at
@@ -479,11 +495,11 @@ const shipmentsLostUnresolved = {
 const backupRecent = {
     id: 'backup_recent',
     group: 'Resguardo',
-    label: 'Hay un respaldo de la base de las últimas 24 horas',
-    hint: 'Corré el respaldo de la base y guardá el archivo fuera del servidor. Si corre solo, avisá a quien mantiene el sistema: dejó de hacerse.',
+    label: 'Hay una copia de seguridad (respaldo) de las últimas 24 horas',
+    hint: 'Hace más de un día que no se hace el respaldo. Avisá hoy a quien mantiene el sistema: sin respaldo no se puede recuperar la información si algo falla.',
     // The backup script records each backup it finishes (migration 077, scripts/backup-database.js).
     async run(db, { production = process.env.NODE_ENV === 'production' } = {}) {
-        const last = await one(db, 'SELECT finished_at, TIMESTAMPDIFF(HOUR, finished_at, NOW()) AS hours FROM backup_runs ORDER BY finished_at DESC LIMIT 1');
+        const last = await one(db, 'SELECT created_at AS finished_at, TIMESTAMPDIFF(HOUR, created_at, NOW()) AS hours FROM backup_runs ORDER BY created_at DESC LIMIT 1');
         if (!last.finished_at) {
             // A database nobody works on yet (a test or a rehearsal) has no backups to miss.
             return production
