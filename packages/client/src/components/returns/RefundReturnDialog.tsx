@@ -64,6 +64,7 @@ export function RefundReturnDialog({ row, onClose }: { row: ClientReturnRow | nu
     }, [openRegisters, registerId])
 
     const refundMutation = useMutation({
+        meta: { silentError: true },
         mutationFn: (payload: Parameters<typeof api.refundClientReturn>[1]) => api.refundClientReturn(row?.id ?? "", payload),
         onSuccess: async () => {
             await Promise.all([

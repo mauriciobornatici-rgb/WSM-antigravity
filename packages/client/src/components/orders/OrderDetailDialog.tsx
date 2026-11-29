@@ -2,7 +2,9 @@ import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { CircleDashed, Package, FileText, Truck } from "lucide-react"
 import { hasPermission, PERMISSIONS } from "@wsm/common"
+import { Link } from "react-router-dom"
 import { api } from "@/services/api"
+import { SHIPMENT_STATUS_LABEL, shippingApi } from "@/services/shipping"
 import { useAuth } from "@/context/AuthContext"
 import { formatMoney } from "@/lib/formatters"
 import { grossLineTotal, grossPrice } from "@/lib/pricing"
@@ -29,6 +31,12 @@ export function OrderDetailDialog({ open, onOpenChange, orderId, onTriggerPrint 
         queryKey: ["orders", "detail", orderId ?? ""],
         queryFn: () => api.getOrderSummary(orderId!),
         enabled: !!orderId,
+    })
+    // Plan integral 2.6: the order shows its shipments and where to follow them.
+    const shipmentsQuery = useQuery({
+        queryKey: ["shipments", "order", orderId ?? ""],
+        queryFn: () => shippingApi.getShipments({ order_id: orderId! }),
+        enabled: !!orderId && open,
     })
 
     return (
@@ -127,6 +135,14 @@ export function OrderDetailDialog({ open, onOpenChange, orderId, onTriggerPrint 
                                                     <strong>Dirección:</strong> {detailOrder.shipping_address || "No indicada"}
                                                 </p>
                                             )}
+                                            {(shipmentsQuery.data ?? []).map((shipment) => (
+                                                <p key={shipment.id}>
+                                                    <strong>Envío:</strong> {shipment.carrier_name || "Sin transportista"} ·{" "}
+                                                    {SHIPMENT_STATUS_LABEL[shipment.status] ?? "Estado desconocido"}
+                                                    {shipment.overdue ? " · pasó la fecha estimada" : ""} ·{" "}
+                                                    <Link to="/shipments" className="text-primary underline">Ver en Envíos</Link>
+                                                </p>
+                                            ))}
                                             {detailOrder.tracking_number && (
                                                 <p>
                                                     <strong>Nº Seguimiento:</strong>{" "}

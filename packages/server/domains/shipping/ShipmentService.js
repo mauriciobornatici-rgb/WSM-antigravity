@@ -126,7 +126,7 @@ export class ShipmentService {
             // dispatch would not deduct from stock.
             throw businessError(409, {
                 error: 'shipment_lost',
-                message: 'El envío de este pedido figura extraviado. La reposición todavía no se puede registrar desde acá: avisá al administrador.',
+                message: 'El envío de este pedido figura extraviado: dalo de baja desde Envíos (se acredita al cliente) y cargá un pedido nuevo para reponerlo.',
             });
         }
 
@@ -164,7 +164,7 @@ export class ShipmentService {
                 throw businessError(409, {
                     error: 'shipment_closed_without_delivery',
                     message: last.status === 'lost'
-                        ? 'El envío de este pedido figura extraviado: no se puede registrar la entrega.'
+                        ? 'El envío de este pedido figura extraviado: no se puede registrar la entrega. Dalo de baja desde Envíos.'
                         : 'El envío de este pedido volvió al local: despachalo de nuevo antes de registrar la entrega.',
                 });
             }
@@ -207,7 +207,7 @@ export class ShipmentService {
         if (last?.status === 'lost') {
             throw businessError(409, {
                 error: 'shipment_lost',
-                message: 'El envío de este pedido figura extraviado: anularlo devolvería al stock mercadería que no está. Avisá al administrador.',
+                message: 'El envío de este pedido figura extraviado: anularlo devolvería al stock mercadería que no está. Dalo de baja desde Envíos.',
             });
         }
     }
@@ -313,6 +313,13 @@ export class ShipmentService {
         if (filters.carrier_id) { where.push('s.carrier_id = ?'); params.push(filters.carrier_id); }
         if (filters.order_id) { where.push('s.order_id = ?'); params.push(filters.order_id); }
         if (filters.direction) { where.push('s.direction = ?'); params.push(filters.direction); }
+        if (filters.q) {
+            const like = `%${String(filters.q).replace(/[\\%_]/g, '\\$&')}%`;
+            where.push('(s.recipient_name LIKE ? OR o.customer_name LIKE ? OR s.tracking_code LIKE ? OR s.carrier_name LIKE ?)');
+            params.push(like, like, like, like);
+        }
+        if (filters.from) { where.push('s.dispatched_at >= ?'); params.push(`${filters.from} 00:00:00`); }
+        if (filters.to) { where.push('s.dispatched_at < DATE_ADD(?, INTERVAL 1 DAY)'); params.push(`${filters.to} 00:00:00`); }
         const limit = Math.min(Math.max(Number(filters.limit) || 100, 1), 500);
         const page = Math.max(Number(filters.page) || 1, 1);
         const [rows] = await this.db.query(

@@ -24,15 +24,14 @@ Revisión del incremento ya mergeado (`2ec598c..1fdf711`, PR #13 y #16). Veredic
 - **Infraestructura** (seguridad E-3 y E-4): `.dockerignore` excluye cualquier `.env`; el CI declara permisos de solo lectura. El CI se fijó en Ubuntu 24.04 (Playwright no soporta 26.04) y se actualizaron dependencias con avisos (`qs`, `undici`, `zod`).
 - Pruebas con MySQL real que faltaban (guardián, auditor H10): `integration/shipments.integration.js` (8 casos) y `integration/return-refunds.integration.js` (7 casos).
 
-**Pendiente de decisión del usuario**
-1. Envío extraviado: cómo se da de baja la mercadería, si se reclama al transportista y cómo se repone al cliente. Hoy el pedido queda trabado con aviso.
-2. Si un gerente puede aprobar la devolución que cargó él mismo.
-3. El rol contable puede dar de alta un proveedor, cargarle una factura y pagarla: aceptar o pedir una segunda persona.
-4. Devoluciones pendientes cargadas con destinos viejos (`damaged`, `used`, `open_box`, `other`): ya no se pueden aprobar; hay que rechazarlas y volver a cargarlas, o indicar a qué destino pasan.
-
+**Decisiones del usuario (2026-11-29, ADR-032)**
+1. Envío extraviado: pérdida y nota de crédito al cliente. Implementado ("Dar de baja y acreditar al cliente" en Envíos).
+2. Un gerente puede aprobar la devolución que cargó él mismo.
+3. Rol contable: la misma persona puede cargar y pagar. Riesgo aceptado.
+4. Devoluciones pendientes con destinos viejos: se rechazan y se cargan de nuevo.
 **Pendiente técnico anotado**
-- Tablero de envíos: filtro por fecha, búsqueda, paginación, tarjetas en pantalla angosta y enlace desde el pedido (auditor H5, UX A6).
-- Exportaciones: coma decimal para Excel en español, período en el nombre del archivo (UX A8 y M14).
+- Tablero de envíos: paginación y tarjetas en pantalla angosta (auditor H5, UX A6). La búsqueda, el filtro por fecha y el envío visible desde el pedido ya están.
+- Exportaciones: período en el nombre del archivo (UX M14). La coma decimal ya está.
 - Despacho: "Nuevo transportista" dentro del diálogo y precarga de localidad y teléfono (UX M11).
 - Analíticas de devoluciones por `reason_code`; "quién preparó" en el envío.
 - Antes de producción: comparar la colación por defecto de la base con la de `orders.id` y medir `MAX(CHAR_LENGTH(shipping_address))` en el ensayo de restauración.

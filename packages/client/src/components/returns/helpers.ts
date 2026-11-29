@@ -153,7 +153,7 @@ export const RETURN_REASONS = [
     { value: "other", label: "Otro motivo" },
 ] as const
 
-const RETURN_CHANNEL_LABELS: Record<string, string> = { counter: "En el local", shipment: "Por envío" }
+const RETURN_CHANNEL_LABELS: Record<string, string> = { counter: "En el local", shipment: "Por envío", lost_shipment: "Envío extraviado" }
 
 export function returnChannelLabel(channel: string | undefined): string {
     return channel ? RETURN_CHANNEL_LABELS[channel] ?? "Sin indicar" : "Sin indicar"

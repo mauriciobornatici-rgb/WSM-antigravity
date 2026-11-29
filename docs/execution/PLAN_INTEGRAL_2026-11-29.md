@@ -259,7 +259,7 @@ Mientras tanto, no conviene sumar funciones contables nuevas en compras. La exce
 
 ## 9. Avance
 
-Actualizado el 2026-11-29. PR #13 y PR #16 mergeados en `main` (`1fdf711`) con autorización del usuario; los PR #14 y #15 quedaron incluidos en el #16. Las correcciones de AUD-019 y el reintegro van en `feat/reintegros-y-envios-tiendanube`. Estados revisados después de la auditoría externa.
+Actualizado el 2026-11-29. PR #13 y PR #16 mergeados en `main` (`1fdf711`) con autorización del usuario; los PR #14 y #15 quedaron incluidos en el #16. Las correcciones de AUD-019 y el reintegro entraron con el PR #17 (`c481d25`). La baja del envío extraviado y el tablero van en `feat/envio-extraviado-y-tablero`. Estados revisados después de la auditoría externa.
 
 | Tarea | Estado | Nota |
 |---|---|---|
@@ -271,21 +271,21 @@ Actualizado el 2026-11-29. PR #13 y PR #16 mergeados en `main` (`1fdf711`) con a
 | 0.6 | Hecho | `npm run qa:simulation` y paso en el CI, después de las pruebas de integración. El CI ahora corre en todos los PR, también los apilados. |
 | 0.7 | Hecho | Pedido inexistente responde 404 en español. |
 | 2.1 | Hecho | Migración 072: `carriers`, `shipments` y `shipment_events`. Migración 075: cada pedido despachado tiene su envío y los envíos de pedidos terminados o anulados quedan cerrados. Falta correrlas sobre el ensayo de restauración. |
-| 2.2 | En parte | Estados del envío y cierre (entregado, devuelto al remitente, extraviado, anulado). El envío sigue al pedido por todos los caminos. Falta decidir qué pasa con un envío extraviado (hoy el pedido queda trabado con aviso). |
+| 2.2 | En parte | Estados del envío y cierre (entregado, devuelto al remitente, extraviado, anulado). El envío sigue al pedido por todos los caminos. El envío extraviado se da de baja como pérdida con nota de crédito al cliente (ADR-032). |
 | 2.3 | En parte | Despachar un envío exige transportista y dirección, también si se intenta por cambio de estado; guarda localidad, provincia, código postal, bultos y quién despachó. Falta "quién preparó". |
 | 2.4 | Hecho | La entrega cierra el envío con quién recibió. Novedades con usuario, lugar y hora; intento fallido, devuelto y extraviado exigen el detalle. |
 | 2.5 | En parte | El despacho, la entrega y la anulación que informa Tiendanube ya crean y cierran el envío. Falta traer transportista, código y novedades de Tiendanube. |
-| 2.6 | Hecho | Pantalla "Envíos": tablero con filtros, demorados resaltados, seguimiento con historial, enlace al transportista y alta de transportistas. Falta: filtro por fecha, búsqueda, paginación, vista en pantalla angosta y enlace desde el pedido. |
+| 2.6 | Hecho | Pantalla "Envíos": tablero con filtros, demorados resaltados, seguimiento con historial, enlace al transportista y alta de transportistas. Búsqueda, filtro por fecha de salida y envío visible desde el pedido. Falta: paginación y vista en pantalla angosta. |
 | 2.7 | En parte | El filtro "Demorados" existe. Falta el aviso automático (va con el control diario). |
 | 3.1 | En parte | Solo se devuelve de un pedido que ya salió y el cliente es el de la venta. La API rechaza una devolución sin venta salvo gerente o administrador, con motivo. Se quitaron los cuatro destinos no tratados. Falta la búsqueda por factura, cliente o DNI. |
 | 3.2 | Hecho | Migración 073: quién recibió, cuándo y por dónde volvió, visible en la pantalla. Falta enlazar el envío de vuelta. |
 | 3.3 | En parte | Motivo y condición por producto, obligatorios en la pantalla y visibles en la lista. Falta el informe por motivo. |
 | 3.4 | En parte | Permiso `returns.approve` (gerente y administrador). Rechazar y anular, con motivo guardado. Falta el estado "en revisión". |
-| 3.5 | En parte | Migración 074: reintegro en efectivo de una caja abierta o por transferencia, con tope y asiento; lo no reintegrado queda como saldo a favor. Falta el cambio por otro producto y confirmar el asiento con quien lleva la contabilidad. |
+| 3.5 | En parte | Migración 074: reintegro en efectivo de una caja abierta o por transferencia, con tope y asiento; lo no reintegrado queda como saldo a favor. Asiento confirmado por el usuario. Probado en el navegador. Falta el cambio por otro producto. |
 | 4.1 | Hecho | Rol "Administración contable". |
 | 4.6 | Hecho | Libro IVA Ventas, libro diario y balance se exportan con la utilidad común. |
 
-Migraciones 071, 072 y 073: aplicadas en QA y en las bases locales (`wsm_sports_erp`, `wsm_simulacion`) con autorización del usuario. Migraciones 074 y 075: solo en QA.
+Migraciones 071, 072 y 073: aplicadas en QA y en las bases locales (`wsm_sports_erp`, `wsm_simulacion`) con autorización del usuario. Migraciones 074 y 075: aplicadas en QA y en las bases locales con autorización del usuario.
 
 Evidencia de `feat/envios-y-devoluciones`: validate 0 (1078 + 122); cobertura 96,37 / 90,28 / 94,41; `qa:integration` 162/162; smoke de permisos OK; E2E 6/6; simulación 175/175 corrida después de las pruebas de integración.
 

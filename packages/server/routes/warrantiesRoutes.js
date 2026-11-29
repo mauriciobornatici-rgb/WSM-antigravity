@@ -6,7 +6,8 @@ import { PERMISSIONS } from '@wsm/common';
 
 const router = express.Router();
 const warrantyRoles = authorizePermission(PERMISSIONS.WARRANTIES_MANAGE);
-// Approving issues the credit note and moves stock: not the same person who registers (plan integral, 3.4).
+// Approving issues the credit note and moves stock: a manager or administrator. One of them may
+// approve a return they registered themselves (usuario, 2026-11-29, ADR-032).
 const returnApprovalRoles = authorizePermission(PERMISSIONS.RETURNS_APPROVE);
 const creditNoteWriteRoles = authorizePermission(PERMISSIONS.INVOICES_MANAGE);
 
