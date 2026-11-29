@@ -18,6 +18,8 @@ import { QueryErrorBanner, QueryLoadingState } from "./QueryStates"
 import { mapClientReturnRows, returnStatusLabel } from "./helpers"
 import type { ClientReturnRow, ReturnFormItem, OrderReturnSourceItem } from "@/types/returns"
 import type { Client } from "@/types"
+import { useAuth } from "@/context/AuthContext"
+import { hasPermission, PERMISSIONS } from "@wsm/common"
 
 const EMPTY_CLIENTS: Client[] = []
 const EMPTY_CLIENT_RETURNS: ClientReturnRow[] = []
@@ -49,6 +51,20 @@ export function ReturnsTab() {
 
     const createReturnMutation = useMutation({
         mutationFn: (payload: Parameters<typeof api.createClientReturn>[0]) => api.createClientReturn(payload),
+        onSuccess: async () => {
+            await queryClient.invalidateQueries({ queryKey: queryKeys.clientReturns.all })
+        },
+    })
+
+    const { user } = useAuth()
+    // Aprobar, rechazar o anular es de gerente o administrador; registrar, de quien atiende.
+    const canDecide = hasPermission(user?.role, PERMISSIONS.RETURNS_APPROVE)
+    const [decision, setDecision] = useState<{ id: string; kind: "reject" | "cancel" } | null>(null)
+    const [decisionReason, setDecisionReason] = useState("")
+
+    const closeReturnMutation = useMutation({
+        mutationFn: ({ id, kind, reason }: { id: string; kind: "reject" | "cancel"; reason: string }) =>
+            kind === "reject" ? api.rejectClientReturn(id, reason) : api.cancelClientReturn(id, reason),
         onSuccess: async () => {
             await queryClient.invalidateQueries({ queryKey: queryKeys.clientReturns.all })
         },
@@ -141,6 +157,23 @@ export function ReturnsTab() {
         }
     }
 
+    async function handleCloseReturn() {
+        if (!decision) return
+        const reason = decisionReason.trim()
+        if (reason.length < 3) {
+            toast.error("Indicá el motivo")
+            return
+        }
+        try {
+            await closeReturnMutation.mutateAsync({ ...decision, reason })
+            toast.success(decision.kind === "reject" ? "Devolución rechazada" : "Devolución anulada")
+            setDecision(null)
+            setDecisionReason("")
+        } catch (error) {
+            showErrorToast("No se pudo guardar la decisión", error)
+        }
+    }
+
     function retry() {
         void Promise.all([returnsQuery.refetch(), clientsQuery.refetch(), ordersQuery.refetch()])
     }
@@ -203,15 +236,25 @@ export function ReturnsTab() {
                                                 {formatMoney(row.total_amount)}
                                             </TableCell>
                                             <TableCell className="text-right">
-                                                {row.status !== "approved" ? (
-                                                    <Button
-                                                        size="sm"
-                                                        variant="outline"
-                                                        disabled={approveReturnMutation.isPending}
-                                                        onClick={() => void handleApproveReturn(row.id)}
-                                                    >
-                                                        Aprobar
-                                                    </Button>
+                                                {row.status === "pending" && canDecide ? (
+                                                    <div className="flex flex-wrap justify-end gap-2">
+                                                        <Button
+                                                            size="sm"
+                                                            variant="outline"
+                                                            disabled={approveReturnMutation.isPending}
+                                                            onClick={() => void handleApproveReturn(row.id)}
+                                                        >
+                                                            Aprobar
+                                                        </Button>
+                                                        <Button size="sm" variant="outline" onClick={() => setDecision({ id: row.id, kind: "reject" })}>
+                                                            Rechazar
+                                                        </Button>
+                                                        <Button size="sm" variant="ghost" onClick={() => setDecision({ id: row.id, kind: "cancel" })}>
+                                                            Anular
+                                                        </Button>
+                                                    </div>
+                                                ) : row.status === "pending" ? (
+                                                    <span className="text-xs text-muted-foreground">La aprueba un gerente</span>
                                                 ) : null}
                                             </TableCell>
                                         </TableRow>
@@ -223,6 +266,33 @@ export function ReturnsTab() {
                 ) : null}
             </CardContent>
 
+            <Dialog open={Boolean(decision)} onOpenChange={(open) => { if (!open) { setDecision(null); setDecisionReason("") } }}>
+                <DialogContent className="sm:max-w-md">
+                    <DialogHeader>
+                        <DialogTitle>{decision?.kind === "reject" ? "Rechazar la devolución" : "Anular la devolución"}</DialogTitle>
+                        <DialogDescription>
+                            {decision?.kind === "reject"
+                                ? "No se le acepta al cliente. No mueve stock ni genera nota de crédito."
+                                : "Se cargó por error. No mueve stock ni genera nota de crédito."}
+                        </DialogDescription>
+                    </DialogHeader>
+                    <div className="space-y-2">
+                        <Label htmlFor="return-decision-reason">Motivo *</Label>
+                        <Input
+                            id="return-decision-reason"
+                            value={decisionReason}
+                            onChange={(event) => setDecisionReason(event.target.value)}
+                            maxLength={500}
+                        />
+                    </div>
+                    <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                        <Button variant="outline" onClick={() => { setDecision(null); setDecisionReason("") }}>Volver</Button>
+                        <Button onClick={() => void handleCloseReturn()} disabled={closeReturnMutation.isPending}>
+                            {decision?.kind === "reject" ? "Rechazar" : "Anular"}
+                        </Button>
+                    </div>
+                </DialogContent>
+            </Dialog>
             <Dialog open={createOpen} onOpenChange={setCreateOpen}>
                 <DialogContent className="w-[95vw] max-h-[92vh] overflow-y-auto sm:max-w-3xl">
                     <DialogHeader>

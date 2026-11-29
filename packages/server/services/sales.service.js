@@ -709,7 +709,7 @@ class SalesService extends BaseService {
         try {
             await connection.beginTransaction();
             const [items] = await connection.query('SELECT * FROM order_items WHERE id = ? FOR UPDATE', [itemId]);
-            if (items.length === 0) throw new Error('Order item not found');
+            if (items.length === 0) throw businessError(404, { error: 'order_item_not_found', message: 'Línea de pedido no encontrada.' });
 
             const item = items[0];
             const safeQty = Math.max(0, Math.min(Number(pickedQuantity || 0), Number(item.quantity)));
@@ -817,7 +817,7 @@ class SalesService extends BaseService {
 
     async getOrderSummary(orderId) {
         const [orders] = await pool.query('SELECT * FROM orders WHERE id = ?', [orderId]);
-        if (orders.length === 0) throw new Error('Order not found');
+        if (orders.length === 0) throw businessError(404, { error: 'order_not_found', message: 'Pedido no encontrado.' });
 
         const [items] = await pool.query(`
             SELECT oi.*, p.name AS product_name, p.sku, p.location, p.barcode, COALESCE(oi.vat_rate, p.vat_rate) AS vat_rate
@@ -1196,7 +1196,7 @@ class SalesService extends BaseService {
             if (!isExternalTx) await connection.beginTransaction();
 
             const [orders] = await connection.query('SELECT * FROM orders WHERE id = ? FOR UPDATE', [orderId]);
-            if (orders.length === 0) throw new Error('Order not found');
+            if (orders.length === 0) throw businessError(404, { error: 'order_not_found', message: 'Pedido no encontrado.' });
             const order = orders[0];
 
             if (order.invoice_id) throw new Error('Order already invoiced');
@@ -1527,7 +1527,7 @@ class SalesService extends BaseService {
                     'SELECT id, invoice_id, external_source, shipping_method FROM orders WHERE id = ? FOR UPDATE',
                     [invoiceData.order_id]
                 );
-                if (orders.length === 0) throw new Error('Order not found');
+                if (orders.length === 0) throw businessError(404, { error: 'order_not_found', message: 'Pedido no encontrado.' });
                 if (orders[0].invoice_id) {
                     const [existingInvoices] = await connection.query(
                         'SELECT * FROM invoices WHERE id = ? LIMIT 1',

@@ -37,6 +37,7 @@
     "qa:smoke:rbac": "node scripts/qa-runner.js rbac",
     "qa:smoke:integrity": "node scripts/qa-runner.js integrity",
     "qa:preflight:integrity": "node scripts/qa-runner.js preflight",
+    "qa:simulation": "node scripts/qa-runner.js simulation",
     "preflight:staging": "npm run validate && npm run preflight:integrity && npm run smoke:rbac && npm run smoke:integrity && npm run smoke:commercial",
     "audit": "npm audit --workspaces"
   },

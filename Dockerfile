@@ -62,4 +62,6 @@ EXPOSE 3001
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD curl -f http://localhost:3001/api/live || exit 1
 
+# Migrations are a deployment step of their own (the server refuses to start with any pending):
+#   docker compose run --rm app npm -w @wsm/server run migrate
 CMD ["node", "packages/server/index.js"]

@@ -817,6 +817,13 @@ export const api = {
     createClientReturn: (data: ClientReturnCreateInput) =>
         httpClient.post<{ id: string } & GenericRecord>("/api/client-returns", data),
 
+    // Rechazar o anular una devolución pendiente (no mueve stock ni dinero); pide el motivo.
+    rejectClientReturn: (id: string, reason: string) =>
+        httpClient.post<{ success: boolean }>(`/api/client-returns/${id}/reject`, { reason }),
+
+    cancelClientReturn: (id: string, reason: string) =>
+        httpClient.post<{ success: boolean }>(`/api/client-returns/${id}/cancel`, { reason }),
+
     approveClientReturn: (id: string) =>
         httpClient.post<{ success: boolean; message?: string }>(`/api/client-returns/${id}/approve`),
 

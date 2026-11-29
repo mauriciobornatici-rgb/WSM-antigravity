@@ -169,7 +169,7 @@ test('dispatchOrder rolls back when the order does not exist', async (t) => {
     let rolledBack = false;
     const connection = mockPool(t, async () => [[]]);
     connection.rollback = async () => { rolledBack = true; };
-    await assert.rejects(() => salesService.dispatchOrder('missing', { shipping_method: 'delivery' }, 'u-1'), /Order not found/);
+    await assert.rejects(() => salesService.dispatchOrder('missing', { shipping_method: 'delivery' }, 'u-1'), /Pedido no encontrado/);
     assert.equal(rolledBack, true);
 });
 
@@ -636,13 +636,13 @@ test('delivery, picking, picking events and summary expose missing-record failur
         if (mode === 'event' && statement.includes('SUM(quantity)')) throw new Error('picking db failure');
         return [[]];
     });
-    await assert.rejects(() => salesService.deliverOrder('missing', {}, 'u'), /Order not found/);
+    await assert.rejects(() => salesService.deliverOrder('missing', {}, 'u'), /Pedido no encontrado/);
     mode = 'pick';
-    await assert.rejects(() => salesService.pickOrderItem('missing', 1, 'u'), /Order item not found/);
+    await assert.rejects(() => salesService.pickOrderItem('missing', 1, 'u'), /Línea de pedido no encontrada/);
     mode = 'event';
     await assert.rejects(() => salesService.recordPickingEvent('o', {}, 'u'), /picking db failure/);
     mode = 'summary';
-    await assert.rejects(() => salesService.getOrderSummary('missing'), /Order not found/);
+    await assert.rejects(() => salesService.getOrderSummary('missing'), /Pedido no encontrado/);
 });
 
 test('_normalizePayments covers empty totals and malformed methods and amounts', () => {
@@ -874,7 +874,7 @@ test('createManualInvoice rejects missing orders, missing items and rolls back',
         return [[]];
     });
     // order_id present but not found: rejected before ever delegating to createInvoice.
-    await assert.rejects(() => salesService.createManualInvoice({ order_id: 'missing', items: [{}] }, 'u'), /Order not found/);
+    await assert.rejects(() => salesService.createManualInvoice({ order_id: 'missing', items: [{}] }, 'u'), /Pedido no encontrado/);
     // No order_id: the itemless standalone-document path still requires items (H4 only
     // ignores client-sent items when an order_id is present and delegation happens).
     await assert.rejects(() => salesService.createManualInvoice({ items: [] }, 'u'), /Invoice must contain items/);

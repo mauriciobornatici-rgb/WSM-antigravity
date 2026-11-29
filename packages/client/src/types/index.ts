@@ -249,7 +249,7 @@ export interface User {
     id: string
     name: string
     email: string
-    role: 'admin' | 'manager' | 'cashier' | 'warehouse'
+    role: 'admin' | 'manager' | 'accountant' | 'cashier' | 'warehouse'
     status: 'active' | 'inactive'
     last_login?: string | null
 }

@@ -41,6 +41,7 @@ export function warrantyStatusLabel(status: string): string {
         in_progress: "En proceso",
         resolved: "Resuelta",
         rejected: "Rechazada",
+        cancelled: "Anulada",
         closed: "Cerrada",
     }
     return labels[status] ?? status
@@ -53,6 +54,7 @@ export function returnStatusLabel(status: string): string {
         pending: "Pendiente",
         approved: "Aprobada",
         rejected: "Rechazada",
+        cancelled: "Anulada",
         closed: "Cerrada",
     }
     return labels[status] ?? status

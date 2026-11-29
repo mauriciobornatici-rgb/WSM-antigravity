@@ -15,7 +15,7 @@ test('createInvoice throws if order not found', async (t) => {
 
     await assert.rejects(
         () => salesService.createInvoice('order-123', { invoice_type: 'B' }, 'user-1'),
-        /Order not found/
+        /Pedido no encontrado/
     );
 });
 

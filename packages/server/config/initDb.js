@@ -1,7 +1,7 @@
 import pool from './db.js';
 import crypto from 'crypto';
 import bcrypt from 'bcrypt';
-import { runMigrations } from './migrations_manager.js';
+import { listPendingMigrations, runMigrations } from './migrations_manager.js';
 import { assertSafeDatabaseTarget, getEnvConfig } from './env.js';
 import { isStrongPassword, getPasswordPolicyMessage } from '../utils/passwordPolicy.js';
 
@@ -95,8 +95,17 @@ async function seedCompanySettings() {
 export const initDatabase = async () => {
     assertSafeDatabaseTarget(getEnvConfig());
     try {
-        console.log('Checking for migrations...');
-        await runMigrations();
+        if (getEnvConfig().runMigrationsOnStart) {
+            console.log('Checking for migrations...');
+            await runMigrations();
+        } else {
+            const pending = await listPendingMigrations();
+            if (pending.length > 0) {
+                throw new Error(
+                    `Hay ${pending.length} migraciones sin aplicar (${pending[0]}…): corré "npm -w @wsm/server run migrate" antes de arrancar el servidor.`
+                );
+            }
+        }
         await assertRequiredTables();
 
         console.log('Seeding baseline data...');

@@ -7,15 +7,26 @@
 //   $env:SIM_DB_NAME='wsm_simulacion'; $env:SIM_ADMIN_PASSWORD='Simulacion2026!'; node …/simulacion-operativa.mjs
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import mysql from 'mysql2/promise';
 
 const API = process.env.SIM_API || 'http://localhost:3001';
 // Only the two local databases (development and simulation), never another one.
 const DB_NAME = process.env.SIM_DB_NAME || 'wsm_sports_erp';
-if (!['wsm_sports_erp', 'wsm_simulacion'].includes(DB_NAME)) {
-    throw new Error(`SIM_DB_NAME debe ser wsm_sports_erp o wsm_simulacion (recibido: ${DB_NAME})`);
+if (!['wsm_sports_erp', 'wsm_simulacion', 'wsm_qa'].includes(DB_NAME)) {
+    throw new Error(`SIM_DB_NAME debe ser wsm_sports_erp, wsm_simulacion o wsm_qa (recibido: ${DB_NAME})`);
 }
-const DB = { host: '127.0.0.1', port: 3319, user: 'wsm_user', password: 'wsm_pass_2026', database: DB_NAME };
+// Siempre en esta máquina (127.0.0.1): el puerto y el usuario cambian para la base de QA (run-on-qa.mjs).
+const DB = {
+    host: '127.0.0.1',
+    port: Number(process.env.SIM_DB_PORT || 3319),
+    user: process.env.SIM_DB_USER || 'wsm_user',
+    password: process.env.SIM_DB_PASSWORD || 'wsm_pass_2026',
+    database: DB_NAME,
+};
+// En QA no hay usuario con contraseña: la corrida usa un token de administrador de prueba.
+const BEARER = process.env.SIM_BEARER || '';
 const ADMIN = { email: 'admin@sports.store', password: process.env.SIM_ADMIN_PASSWORD || 'Admin1234!' };
 const RUN = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '');
 const uuid = () => crypto.randomUUID();
@@ -30,7 +41,10 @@ async function call(method, path, body, { expect } = {}) {
     const res = await fetch(`${API}${path}`, {
         method,
         // Same origin the browser sends from the local frontend (the API rejects other origins).
-        headers: { 'content-type': 'application/json', cookie, origin: process.env.SIM_ORIGIN || 'http://localhost:5173' },
+        headers: {
+            'content-type': 'application/json',
+            ...(BEARER ? { authorization: `Bearer ${BEARER}` } : { cookie, origin: process.env.SIM_ORIGIN || 'http://localhost:5173' }),
+        },
         body: body === undefined ? undefined : JSON.stringify(body),
     });
     const setCookie = res.headers.get('set-cookie');
@@ -110,7 +124,7 @@ const LEDGER = { cash: '1.1.01.01', treasury: '1.1.01.02', cards: '1.1.02.03', r
 // ---------- simulación ----------
 async function main() {
     db = await mysql.createConnection(DB);
-    await call('POST', '/api/login', ADMIN);
+    if (!BEARER) await call('POST', '/api/login', ADMIN);
     console.log(`Simulación ${RUN} contra ${API}`);
 
     const ctx = {};
@@ -397,7 +411,7 @@ async function main() {
     await step('12. Devolución de cliente: 1 pelota vendible + 1 dañada', async () => {
         const ret = await call('POST', '/api/client-returns', {
             client_id: ctx.client2.id, order_id: ctx.posOrderId, reason: 'Cambio de opinión / falla',
-            items: [{ product_id: ctx.p2.id, quantity: 1, condition_status: 'sellable' }, { product_id: ctx.p2.id, quantity: 1, condition_status: 'damaged' }],
+            items: [{ product_id: ctx.p2.id, quantity: 1, condition_status: 'sellable' }, { product_id: ctx.p2.id, quantity: 1, condition_status: 'loss' }],
         });
         ctx.cliRet = ret;
         await call('POST', `/api/client-returns/${ret.id}/approve`, {});
@@ -715,6 +729,13 @@ async function main() {
     console.log('\n===== RESUMEN =====');
     console.log(JSON.stringify(summary, null, 2));
     await db.end();
+    // Un control o un paso fallido corta el CI.
+    if (summary.failed_checks.length > 0 || summary.failed_steps.length > 0) process.exitCode = 1;
 }
 
-main().catch(async (err) => { console.error(err); try { await db?.end(); } catch {} process.exit(1); });
+export { main };
+
+// Corrida directa (node …/simulacion-operativa.mjs); run-on-qa.mjs la importa y llama a main().
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+    main().catch(async (err) => { console.error(err); try { await db?.end(); } catch {} process.exit(1); });
+}

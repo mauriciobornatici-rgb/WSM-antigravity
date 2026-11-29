@@ -150,6 +150,10 @@ jobs:
       - name: Run real-MySQL integration tests
         run: npm run qa:integration
 
+      # The whole operation end to end (purchases, sales, returns, cash, ledger): 171 checks.
+      - name: Run operational simulation
+        run: npm run qa:simulation
+
       - name: Remove ephemeral QA database
         if: always()
         run: docker compose -f docker-compose.test.yml down -v --remove-orphans

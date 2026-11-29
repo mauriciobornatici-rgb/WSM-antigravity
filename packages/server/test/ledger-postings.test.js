@@ -98,7 +98,7 @@ test('C6: an approved return reverses the cost of what came back once the sale p
         if (statement.includes('SELECT * FROM client_returns')) return [[{ id: 'r', status: 'pending', order_id: 'o', client_id: null }]];
         if (statement.includes('SELECT * FROM client_return_items')) return [[
             { product_id: 'p', quantity: 2, unit_price: 50, condition_status: 'sellable' },
-            { product_id: 'p', quantity: 1, unit_price: 50, condition_status: 'damaged' },
+            { product_id: 'p', quantity: 1, unit_price: 50, condition_status: 'loss' },
         ]];
         if (statement.includes('SELECT id, vat_rate FROM products')) return [[{ id: 'p', vat_rate: 21 }]];
         // ADR-027: today's cost, read under lock after the stock.

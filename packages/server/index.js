@@ -29,6 +29,7 @@ import globalErrorHandler from './middleware/errorMiddleware.js';
 import { authenticateToken, authorizePermission } from './middleware/authMiddleware.js';
 import { PERMISSIONS } from '@wsm/common';
 import { validateZod, zodSchemas } from './middleware/validationMiddleware.js';
+import { rateLimitIdentity } from './utils/rateLimitKey.js';
 import * as userController from './controllers/userController.js';
 import tiendaNubeService from './services/tiendanube.service.js';
 import salesService from './services/sales.service.js';
@@ -134,9 +135,12 @@ app.use('/uploads', express.static(path.resolve(__dirname, 'uploads'), {
 
 
 // Rate Limiting
+// A signed-in user counts against its own allowance; anonymous requests, against their IP
+// (every device of the shop shares one public IP: see utils/rateLimitKey.js).
 const limiter = rateLimit({
     windowMs: env.apiRateLimitWindowMs,
-    limit: env.apiRateLimitMax,
+    keyGenerator: (req) => rateLimitIdentity(req, env.jwtSecret).key,
+    limit: (req) => (rateLimitIdentity(req, env.jwtSecret).authenticated ? env.apiUserRateLimitMax : env.apiRateLimitMax),
     standardHeaders: true,
     legacyHeaders: false,
     skip: (req) => req.path === '/health' || req.path === '/live',

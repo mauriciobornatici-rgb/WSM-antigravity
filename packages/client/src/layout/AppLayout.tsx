@@ -66,6 +66,7 @@ export default function AppLayout() {
     const roleLabels: Record<string, string> = {
         admin: "Administrador",
         manager: "Gerencia",
+        accountant: "Administración contable",
         cashier: "Caja",
         warehouse: "Depósito",
     };
