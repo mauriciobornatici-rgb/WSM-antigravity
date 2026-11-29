@@ -1,0 +1,176 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+
+import { closePool, pool, seedProduct, stockOf } from './helpers/qaDb.js';
+import { CreateOrderUseCase } from '../domains/sales/CreateOrderUseCase.js';
+import salesService from '../services/sales.service.js';
+import shipmentService from '../domains/shipping/ShipmentService.js';
+import { returnsService } from '../services/warranties.service.js';
+
+const createOrder = new CreateOrderUseCase({ onStockChanged: async () => {} });
+
+test.after(async () => {
+    await closePool();
+});
+
+async function seedCarrier() {
+    const carrier = await shipmentService.createCarrier({ name: `Transporte QA ${crypto.randomUUID().slice(0, 8)}` });
+    return carrier.id;
+}
+
+// A delivery order picked and packed: its stock already left.
+async function packedDeliveryOrder(quantity = 2) {
+    const productId = await seedProduct({ salePrice: 100, stock: [{ location: 'QA-A', quantity: 10 }] });
+    const order = await createOrder.execute({
+        shipping_method: 'delivery',
+        customer_name: 'Cliente QA',
+        shipping_address: 'Calle Falsa 123',
+        items: [{ product_id: productId, quantity }],
+    }, null);
+    await pool.query('UPDATE order_items SET picked_quantity = quantity WHERE order_id = ?', [order.id]);
+    await pool.query('UPDATE order_item_allocations SET picked_quantity = reserved_quantity WHERE order_id = ?', [order.id]);
+    await salesService.transitionOrderStatus(order.id, 'picking', null);
+    await salesService.transitionOrderStatus(order.id, 'packed', null);
+    return { orderId: order.id, productId };
+}
+
+async function shipmentsOf(orderId) {
+    const [rows] = await pool.query('SELECT id, status, carrier_id, delivered_at FROM shipments WHERE order_id = ? ORDER BY created_at, id', [orderId]);
+    return rows;
+}
+
+async function eventsOf(shipmentId) {
+    const [rows] = await pool.query('SELECT status FROM shipment_events WHERE shipment_id = ? ORDER BY occurred_at, seq', [shipmentId]);
+    return rows.map((row) => row.status);
+}
+
+test('a delivery is dispatched with its carrier once, and delivering it closes the shipment', async () => {
+    const carrierId = await seedCarrier();
+    const { orderId } = await packedDeliveryOrder();
+    const data = { shipping_method: 'delivery', carrier_id: carrierId, tracking_number: 'QA-1', estimated_delivery: '2026-12-10' };
+
+    // Two dispatches at once: one shipment.
+    const results = await Promise.allSettled([
+        salesService.dispatchOrder(orderId, data, null),
+        salesService.dispatchOrder(orderId, data, null),
+    ]);
+    assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1);
+    const [shipment] = await shipmentsOf(orderId);
+    assert.equal((await shipmentsOf(orderId)).length, 1);
+    assert.equal(shipment.status, 'dispatched');
+
+    await shipmentService.addEvent(shipment.id, { status: 'in_transit', location: 'Centro de distribución' });
+    await salesService.deliverOrder(orderId, { recipient_name: 'Ana QA', recipient_dni: '30111222' }, null);
+
+    const [delivered] = await shipmentsOf(orderId);
+    assert.equal(delivered.status, 'delivered');
+    assert.ok(delivered.delivered_at);
+    assert.deepEqual(await eventsOf(shipment.id), ['dispatched', 'in_transit', 'delivered']);
+    await assert.rejects(
+        () => shipmentService.addEvent(shipment.id, { status: 'in_transit' }),
+        (err) => err.statusCode === 409 && err.responseBody.error === 'shipment_closed'
+    );
+});
+
+test('a delivery cannot be marked dispatched by a plain status change', async () => {
+    const { orderId } = await packedDeliveryOrder();
+    await assert.rejects(
+        () => salesService.transitionOrderStatus(orderId, 'dispatched', null),
+        (err) => err.statusCode === 409 && err.responseBody.error === 'dispatch_requires_shipment'
+    );
+    assert.equal((await shipmentsOf(orderId)).length, 0);
+});
+
+test('a dispatch and a delivery reported by the online shop create and close the shipment', async () => {
+    const { orderId } = await packedDeliveryOrder();
+    await salesService.transitionOrderStatus(orderId, 'dispatched', null, { external: true });
+    const [shipment] = await shipmentsOf(orderId);
+    assert.equal(shipment.status, 'dispatched');
+    assert.equal(shipment.carrier_id, null);
+
+    await salesService.transitionOrderStatus(orderId, 'delivered', null, { external: true });
+    assert.equal((await shipmentsOf(orderId))[0].status, 'delivered');
+    assert.deepEqual(await eventsOf(shipment.id), ['dispatched', 'delivered']);
+    const [[order]] = await pool.query('SELECT dispatched_at, delivered_at FROM orders WHERE id = ?', [orderId]);
+    assert.ok(order.dispatched_at && order.delivered_at);
+});
+
+test('annulling a dispatched order closes its shipment and gives the stock back once', async () => {
+    const carrierId = await seedCarrier();
+    const { orderId, productId } = await packedDeliveryOrder(2);
+    await salesService.dispatchOrder(orderId, { shipping_method: 'delivery', carrier_id: carrierId }, null);
+    assert.deepEqual(await stockOf(productId), { quantity: 8, reserved: 0 });
+
+    await salesService.transitionOrderStatus(orderId, 'cancelled', null);
+    assert.equal((await shipmentsOf(orderId))[0].status, 'cancelled');
+    assert.deepEqual(await stockOf(productId), { quantity: 10, reserved: 0 });
+});
+
+test('a lost shipment: no delivery, no second dispatch, and annulling does not bring the goods back', async () => {
+    const carrierId = await seedCarrier();
+    const { orderId, productId } = await packedDeliveryOrder(2);
+    await salesService.dispatchOrder(orderId, { shipping_method: 'delivery', carrier_id: carrierId }, null);
+    const [shipment] = await shipmentsOf(orderId);
+    await shipmentService.addEvent(shipment.id, { status: 'lost', description: 'El transportista no lo encuentra' });
+
+    await assert.rejects(
+        () => salesService.deliverOrder(orderId, { recipient_name: 'Ana QA', recipient_dni: '30111222' }, null),
+        (err) => err.statusCode === 409 && err.responseBody.error === 'shipment_closed_without_delivery'
+    );
+    await assert.rejects(
+        () => salesService.dispatchOrder(orderId, { shipping_method: 'delivery', carrier_id: carrierId }, null),
+        (err) => err.statusCode === 409 && err.responseBody.error === 'shipment_lost'
+    );
+    await assert.rejects(
+        () => salesService.transitionOrderStatus(orderId, 'cancelled', null),
+        (err) => err.statusCode === 409 && err.responseBody.error === 'shipment_lost'
+    );
+    assert.deepEqual(await stockOf(productId), { quantity: 8, reserved: 0 });
+    const [[order]] = await pool.query('SELECT status FROM orders WHERE id = ?', [orderId]);
+    assert.equal(order.status, 'dispatched');
+});
+
+test('a shipment that came back to the shop can go out again', async () => {
+    const carrierId = await seedCarrier();
+    const { orderId } = await packedDeliveryOrder();
+    await salesService.dispatchOrder(orderId, { shipping_method: 'delivery', carrier_id: carrierId }, null);
+    const [first] = await shipmentsOf(orderId);
+    await shipmentService.addEvent(first.id, { status: 'returned_to_sender', description: 'Domicilio cerrado tres veces' });
+
+    await salesService.dispatchOrder(orderId, { shipping_method: 'delivery', carrier_id: carrierId }, null);
+    const all = await shipmentsOf(orderId);
+    assert.deepEqual(all.map((row) => row.status).sort(), ['dispatched', 'returned_to_sender']);
+});
+
+test('an order with a return loaded cannot be annulled, and a return of an annulled order is not approved', async () => {
+    const carrierId = await seedCarrier();
+    const { orderId, productId } = await packedDeliveryOrder(2);
+    await assert.rejects(
+        () => returnsService.createReturn({ order_id: orderId, reason: 'Talle', items: [{ product_id: productId, quantity: 1 }] }),
+        (err) => err.statusCode === 409 && err.responseBody.error === 'order_not_returnable'
+    );
+    await salesService.dispatchOrder(orderId, { shipping_method: 'delivery', carrier_id: carrierId }, null);
+    const created = await returnsService.createReturn({ order_id: orderId, reason: 'Talle', items: [{ product_id: productId, quantity: 1 }] });
+
+    await assert.rejects(
+        () => salesService.transitionOrderStatus(orderId, 'cancelled', null),
+        (err) => err.statusCode === 409 && err.responseBody.error === 'order_has_returns'
+    );
+    // Once the return is annulled the order can be annulled: stock comes back once.
+    await returnsService.closeReturn(created.id, 'cancelled', 'Cargada por error');
+    await salesService.transitionOrderStatus(orderId, 'cancelled', null);
+    assert.deepEqual(await stockOf(productId), { quantity: 10, reserved: 0 });
+});
+
+test('a return belongs to the customer of its sale', async () => {
+    const carrierId = await seedCarrier();
+    const { orderId, productId } = await packedDeliveryOrder(1);
+    await salesService.dispatchOrder(orderId, { shipping_method: 'delivery', carrier_id: carrierId }, null);
+    const otherClient = crypto.randomUUID();
+    await pool.query('INSERT INTO clients (id, name) VALUES (?, ?)', [otherClient, `Otro QA ${otherClient.slice(0, 8)}`]);
+    await assert.rejects(
+        () => returnsService.createReturn({ order_id: orderId, client_id: otherClient, reason: 'Talle', items: [{ product_id: productId, quantity: 1 }] }),
+        (err) => err.statusCode === 409 && err.responseBody.error === 'return_client_mismatch'
+    );
+});

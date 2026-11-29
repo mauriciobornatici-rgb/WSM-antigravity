@@ -4,6 +4,8 @@ import catchAsync from '../utils/catchAsync.js';
 import crypto from 'crypto';
 import auditService from '../services/audit.service.js';
 import getRequestIp from '../utils/requestIp.js';
+import returnRefundService from '../domains/returns/ReturnRefundService.js';
+import { businessError } from '../utils/businessError.js';
 
 // WARRANTIY CLAIMS
 export const getWarranties = catchAsync(async (req, res) => {
@@ -48,6 +50,24 @@ export const createReturn = catchAsync(async (req, res) => {
 
 export const rejectReturn = catchAsync(async (req, res) => {
     res.json(await returnsService.closeReturn(req.params.id, 'rejected', req.body.reason, req.user?.id || null, getRequestIp(req)));
+});
+
+export const getReturnRefunds = catchAsync(async (req, res) => {
+    res.json(await returnRefundService.listRefunds(req.params.id));
+});
+
+export const refundReturn = catchAsync(async (req, res) => {
+    const needed = req.body.method === 'cash' ? PERMISSIONS.CASH_MANAGE : PERMISSIONS.ACCOUNTING_MANAGE;
+    if (!hasPermission(req.user?.role, needed)) {
+        throw businessError(403, {
+            error: 'forbidden',
+            message: req.body.method === 'cash'
+                ? 'No tenés permiso para reintegrar en efectivo desde la caja.'
+                : 'Solo quien lleva la contabilidad puede reintegrar por transferencia.',
+        });
+    }
+    const result = await returnRefundService.refundReturn(req.params.id, req.body, { userId: req.user?.id || null, ipAddress: getRequestIp(req) });
+    res.status(result.idempotent_replay ? 200 : 201).json(result);
 });
 
 export const cancelReturn = catchAsync(async (req, res) => {

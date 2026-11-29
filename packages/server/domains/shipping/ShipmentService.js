@@ -7,11 +7,26 @@ import { businessError } from '../../utils/businessError.js';
 // news; once it ended (delivered, back at the shop, lost) it takes no more events.
 export const SHIPMENT_STATUSES = Object.freeze([
     'dispatched', 'in_transit', 'at_branch', 'out_for_delivery', 'delivery_failed', 'delayed',
-    'returned_to_sender', 'lost', 'delivered',
+    'returned_to_sender', 'lost', 'delivered', 'cancelled',
 ]);
-const FINAL_STATUSES = new Set(['delivered', 'returned_to_sender', 'lost']);
+// 'cancelled': the order was annulled while the shipment was on its way.
+const FINAL_STATUSES = new Set(['delivered', 'returned_to_sender', 'lost', 'cancelled']);
 // 'delivered' goes through the order's delivery (it records who received it).
-const EVENT_STATUSES = new Set(SHIPMENT_STATUSES.filter((status) => status !== 'dispatched' && status !== 'delivered'));
+const EVENT_STATUSES = new Set(SHIPMENT_STATUSES.filter((status) => !['dispatched', 'delivered', 'cancelled'].includes(status)));
+const ADDRESS_MAX = 500;
+
+// A date typed by the user or sent by a client: a real date, or null. Never an unparsed string
+// for MySQL to reject (AUD-019).
+const toDate = (value) => {
+    if (value == null || value === '') return null;
+    const text = String(value);
+    // A day without a time is that day at the shop, not midnight UTC.
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(text) ? new Date(`${text}T00:00:00`) : new Date(text);
+    if (Number.isNaN(date.getTime())) {
+        throw businessError(400, { error: 'invalid_date', message: 'La fecha indicada no es válida.' });
+    }
+    return date;
+};
 
 const clean = (value) => {
     const text = value == null ? '' : String(value).trim();
@@ -98,16 +113,21 @@ export class ShipmentService {
         if (!carrier || Number(carrier.active) === 0) {
             throw businessError(400, { error: 'carrier_not_found', message: 'El transportista no existe o está dado de baja.' });
         }
-        const address = clean(data.shipping_address) || clean(order.shipping_address);
+        const address = (clean(data.shipping_address) || clean(order.shipping_address) || '').slice(0, ADDRESS_MAX);
         if (!address) {
             throw businessError(400, { error: 'shipping_address_required', message: 'Indicá la dirección de entrega del envío.' });
         }
-        const [open] = await connection.query(
-            "SELECT id FROM shipments WHERE order_id = ? AND direction = 'outbound' AND status NOT IN ('delivered', 'returned_to_sender', 'lost') LIMIT 1",
-            [order.id]
-        );
-        if (open.length > 0) {
+        const last = await this._lastOutbound(connection, order.id);
+        if (last && !FINAL_STATUSES.has(last.status)) {
             throw businessError(409, { error: 'shipment_in_progress', message: 'El pedido ya tiene un envío en curso.' });
+        }
+        if (last?.status === 'lost') {
+            // The goods of a lost shipment are gone: sending again takes new units, which this
+            // dispatch would not deduct from stock.
+            throw businessError(409, {
+                error: 'shipment_lost',
+                message: 'El envío de este pedido figura extraviado. La reposición todavía no se puede registrar desde acá: avisá al administrador.',
+            });
         }
 
         const id = crypto.randomUUID();
@@ -122,7 +142,7 @@ export class ShipmentService {
                 id, order.id, carrier.id, carrier.name, clean(data.tracking_number),
                 clean(data.recipient_name) || clean(order.customer_name), clean(data.recipient_dni), clean(data.recipient_phone),
                 address, clean(data.city), clean(data.province), clean(data.postal_code),
-                packages, data.estimated_delivery || null, userId, clean(data.notes), userId,
+                packages, toDate(data.estimated_delivery), userId, clean(data.notes), userId,
             ]
         );
         await this._insertEvent(connection, id, {
@@ -134,10 +154,22 @@ export class ShipmentService {
     /** The order was delivered: its shipment on the way ends, with who received it. */
     async markDelivered(connection, { orderId, data, userId = null }) {
         const [rows] = await connection.query(
-            "SELECT id FROM shipments WHERE order_id = ? AND direction = 'outbound' AND status NOT IN ('delivered', 'returned_to_sender', 'lost') ORDER BY created_at DESC LIMIT 1 FOR UPDATE",
+            "SELECT id FROM shipments WHERE order_id = ? AND direction = 'outbound' AND status NOT IN ('delivered', 'returned_to_sender', 'lost', 'cancelled') ORDER BY created_at DESC LIMIT 1 FOR UPDATE",
             [orderId]
         );
-        if (rows.length === 0) return null;
+        if (rows.length === 0) {
+            const last = await this._lastOutbound(connection, orderId);
+            if (last && (last.status === 'lost' || last.status === 'returned_to_sender')) {
+                // AUD-019: the order would say "delivered" while its shipment says it never arrived.
+                throw businessError(409, {
+                    error: 'shipment_closed_without_delivery',
+                    message: last.status === 'lost'
+                        ? 'El envío de este pedido figura extraviado: no se puede registrar la entrega.'
+                        : 'El envío de este pedido volvió al local: despachalo de nuevo antes de registrar la entrega.',
+                });
+            }
+            return null;
+        }
         const shipmentId = rows[0].id;
         await connection.query(
             "UPDATE shipments SET status = 'delivered', delivered_at = NOW(), received_by_name = ?, received_by_dni = ? WHERE id = ?",
@@ -150,6 +182,75 @@ export class ShipmentService {
             userId,
         });
         return shipmentId;
+    }
+
+    async _lastOutbound(connection, orderId) {
+        const [rows] = await connection.query(
+            "SELECT id, status FROM shipments WHERE order_id = ? AND direction = 'outbound' ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE",
+            [orderId]
+        );
+        return rows[0] || null;
+    }
+
+    /** A pickup at the shop cannot leave a shipment on its way behind. */
+    async assertNoOpenShipment(connection, orderId) {
+        const last = await this._lastOutbound(connection, orderId);
+        if (last && !FINAL_STATUSES.has(last.status)) {
+            throw businessError(409, { error: 'shipment_in_progress', message: 'El pedido tiene un envío en curso: registrá primero qué pasó con ese envío.' });
+        }
+    }
+
+    /** Annulling an order gives its stock back: not when its goods were lost on the way. */
+    async assertOrderCancellable(connection, order) {
+        if (order.shipping_method !== 'delivery') return;
+        const last = await this._lastOutbound(connection, order.id);
+        if (last?.status === 'lost') {
+            throw businessError(409, {
+                error: 'shipment_lost',
+                message: 'El envío de este pedido figura extraviado: anularlo devolvería al stock mercadería que no está. Avisá al administrador.',
+            });
+        }
+    }
+
+    /**
+     * Keeps the shipment in step with an order whose status changed outside dispatch and
+     * deliver (a status change at the shop, or one reported by a sales channel). The order row
+     * is locked by the caller.
+     */
+    async syncWithOrderStatus(connection, { order, nextStatus, userId = null, source = 'system' }) {
+        if (order.shipping_method !== 'delivery') return null;
+        if (!['dispatched', 'delivered', 'completed', 'cancelled'].includes(nextStatus)) return null;
+        const last = await this._lastOutbound(connection, order.id);
+        const open = Boolean(last) && !FINAL_STATUSES.has(last.status);
+
+        if (nextStatus === 'dispatched') {
+            if (open) return last.id;
+            // Dispatched by the channel: the shipment exists even if the carrier is not known yet.
+            const id = crypto.randomUUID();
+            await connection.query(
+                `INSERT INTO shipments (id, order_id, direction, tracking_code, status, recipient_name, recipient_dni,
+                                        address_line, estimated_delivery, dispatched_by, dispatched_at, notes, created_by)
+                 VALUES (?, ?, 'outbound', ?, 'dispatched', ?, ?, ?, ?, ?, NOW(), ?, ?)`,
+                [
+                    id, order.id, clean(order.tracking_number), clean(order.recipient_name) || clean(order.customer_name),
+                    clean(order.recipient_dni), (clean(order.shipping_address) || '').slice(0, ADDRESS_MAX) || null,
+                    order.estimated_delivery || null, userId, 'Despacho informado sin transportista', userId,
+                ]
+            );
+            await connection.query('UPDATE orders SET dispatched_at = COALESCE(dispatched_at, NOW()) WHERE id = ?', [order.id]);
+            await this._insertEvent(connection, id, { status: 'dispatched', description: 'Despacho informado en el pedido', source, userId });
+            return id;
+        }
+        if (!open) return null;
+        if (nextStatus === 'cancelled') {
+            await connection.query("UPDATE shipments SET status = 'cancelled' WHERE id = ?", [last.id]);
+            await this._insertEvent(connection, last.id, { status: 'cancelled', description: 'El pedido se anuló', source, userId });
+            return last.id;
+        }
+        await connection.query("UPDATE shipments SET status = 'delivered', delivered_at = NOW() WHERE id = ?", [last.id]);
+        await connection.query('UPDATE orders SET delivered_at = COALESCE(delivered_at, NOW()) WHERE id = ?', [order.id]);
+        await this._insertEvent(connection, last.id, { status: 'delivered', description: 'Entrega informada en el pedido', source, userId });
+        return last.id;
     }
 
     async _insertEvent(connection, shipmentId, { status, description = null, location = null, source = 'manual', userId = null, occurredAt = null }) {
@@ -175,12 +276,16 @@ export class ShipmentService {
             if (FINAL_STATUSES.has(shipment.status)) {
                 throw businessError(409, { error: 'shipment_closed', message: 'El envío ya terminó: no admite más novedades.' });
             }
+            const occurredAt = toDate(data.occurred_at);
+            if (occurredAt && occurredAt.getTime() > Date.now() + 5 * 60 * 1000) {
+                throw businessError(400, { error: 'invalid_date', message: 'La novedad no puede tener una fecha futura.' });
+            }
             await connection.query(
                 'UPDATE shipments SET status = ?, estimated_delivery = COALESCE(?, estimated_delivery) WHERE id = ?',
-                [data.status, data.estimated_delivery || null, shipmentId]
+                [data.status, toDate(data.estimated_delivery), shipmentId]
             );
             await this._insertEvent(connection, shipmentId, {
-                status: data.status, description: data.description, location: data.location, userId, occurredAt: data.occurred_at || null,
+                status: data.status, description: data.description, location: data.location, userId, occurredAt,
             });
             await this.audit.log({
                 user_id: userId, action: 'SHIPMENT_EVENT', entity_type: 'shipment', entity_id: shipmentId,
@@ -202,8 +307,8 @@ export class ShipmentService {
     async getShipments(filters = {}) {
         const where = ['1=1'];
         const params = [];
-        if (filters.status === 'open') where.push("s.status NOT IN ('delivered', 'returned_to_sender', 'lost')");
-        else if (filters.status === 'overdue') where.push("s.status NOT IN ('delivered', 'returned_to_sender', 'lost') AND s.estimated_delivery IS NOT NULL AND s.estimated_delivery < NOW()");
+        if (filters.status === 'open') where.push("s.status NOT IN ('delivered', 'returned_to_sender', 'lost', 'cancelled')");
+        else if (filters.status === 'overdue') where.push("s.status NOT IN ('delivered', 'returned_to_sender', 'lost', 'cancelled') AND s.estimated_delivery IS NOT NULL AND s.estimated_delivery < CURDATE()");
         else if (filters.status) { where.push('s.status = ?'); params.push(filters.status); }
         if (filters.carrier_id) { where.push('s.carrier_id = ?'); params.push(filters.carrier_id); }
         if (filters.order_id) { where.push('s.order_id = ?'); params.push(filters.order_id); }
@@ -213,8 +318,8 @@ export class ShipmentService {
         const [rows] = await this.db.query(
             `SELECT s.*, o.customer_name AS order_customer_name, o.status AS order_status, o.external_source,
                     o.created_at AS ordered_at, c.tracking_url_template, u.name AS dispatched_by_name,
-                    (s.status NOT IN ('delivered', 'returned_to_sender', 'lost')
-                        AND s.estimated_delivery IS NOT NULL AND s.estimated_delivery < NOW()) AS overdue
+                    (s.status NOT IN ('delivered', 'returned_to_sender', 'lost', 'cancelled')
+                        AND s.estimated_delivery IS NOT NULL AND s.estimated_delivery < CURDATE()) AS overdue
              FROM shipments s
              JOIN orders o ON o.id = s.order_id
              LEFT JOIN carriers c ON c.id = s.carrier_id
@@ -231,8 +336,8 @@ export class ShipmentService {
             `SELECT s.*, o.customer_name AS order_customer_name, o.status AS order_status, o.external_source,
                     o.created_at AS ordered_at, o.counter_name AS ordered_through, c.tracking_url_template,
                     u.name AS dispatched_by_name,
-                    (s.status NOT IN ('delivered', 'returned_to_sender', 'lost')
-                        AND s.estimated_delivery IS NOT NULL AND s.estimated_delivery < NOW()) AS overdue
+                    (s.status NOT IN ('delivered', 'returned_to_sender', 'lost', 'cancelled')
+                        AND s.estimated_delivery IS NOT NULL AND s.estimated_delivery < CURDATE()) AS overdue
              FROM shipments s
              JOIN orders o ON o.id = s.order_id
              LEFT JOIN carriers c ON c.id = s.carrier_id
@@ -252,7 +357,8 @@ export class ShipmentService {
 
     _present(row) {
         const { tracking_url_template: template, ...shipment } = row;
-        const trackingUrl = template && shipment.tracking_code
+        // Only a web address becomes a link, whatever the template holds (AUD-019).
+        const trackingUrl = template && shipment.tracking_code && /^https?:\/\//i.test(String(template))
             ? String(template).replace('{code}', encodeURIComponent(shipment.tracking_code))
             : null;
         return { ...shipment, overdue: Number(row.overdue) === 1, tracking_url: trackingUrl };

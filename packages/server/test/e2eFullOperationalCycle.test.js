@@ -124,6 +124,7 @@ test("Ciclo Operativo Completo Integral: Configuración -> Compra -> WMS -> Fact
         }
 
         // Orders queries
+        if (sql.includes("SELECT status, deleted_at FROM orders")) return [[{ status: "completed", deleted_at: null }]];
         if (sql.includes("SELECT * FROM orders WHERE id = ?")) {
             return [[{
                 id: "ord-e2e-1",

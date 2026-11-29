@@ -18,13 +18,20 @@ export function convertToCSV<T extends Record<string, unknown>>(
     if (!data || data.length === 0) return "";
 
     const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
+    // No float noise (1234.5600000000002), and the decimal comma an Excel set to Spanish reads
+    // as a number when the columns are split by ";".
+    const formatNumber = (value: number) => {
+        const text = Number.isFinite(value) ? String(Number(value.toFixed(4))) : "";
+        return separator === ";" ? text.replace(".", ",") : text;
+    };
     const headerRow = headers.map(h => quote(String(h.label))).join(separator);
     const bodyRows = data.map(row => {
         return headers.map(h => {
             const rawVal = row[h.key];
             if (rawVal === null || rawVal === undefined) return '""';
             if (typeof rawVal === "object") return quote(neutralizeFormula(JSON.stringify(rawVal)));
-            if (typeof rawVal === "number" || typeof rawVal === "boolean") return quote(String(rawVal));
+            if (typeof rawVal === "number") return quote(formatNumber(rawVal));
+            if (typeof rawVal === "boolean") return quote(rawVal ? "Sí" : "No");
             return quote(neutralizeFormula(String(rawVal)));
         }).join(separator);
     });

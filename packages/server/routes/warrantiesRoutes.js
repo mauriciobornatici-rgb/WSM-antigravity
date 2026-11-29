@@ -22,6 +22,9 @@ router.post('/client-returns', warrantyRoles, validate(schemas.clientReturnCreat
 router.post('/client-returns/:id/approve', returnApprovalRoles, validate(schemas.idParam), controller.approveReturn);
 router.post('/client-returns/:id/reject', returnApprovalRoles, validate(schemas.clientReturnDecision), controller.rejectReturn);
 router.post('/client-returns/:id/cancel', returnApprovalRoles, validate(schemas.clientReturnDecision), controller.cancelReturn);
+// Paying out a return: cash needs the cash permission, a transfer needs accounting (checked in the controller).
+router.get('/client-returns/:id/refunds', warrantyRoles, validate(schemas.idParam), controller.getReturnRefunds);
+router.post('/client-returns/:id/refunds', warrantyRoles, validate(schemas.clientReturnRefund), controller.refundReturn);
 
 // Credit Notes
 router.get('/credit-notes', warrantyRoles, validate(schemas.creditNotesFilters), controller.getCreditNotes);

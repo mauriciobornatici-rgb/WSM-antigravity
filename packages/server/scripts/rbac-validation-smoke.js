@@ -312,6 +312,30 @@ async function run() {
             expected: 403
         },
         {
+            name: 'cashier cannot refund a return by bank transfer',
+            method: 'POST',
+            endpoint: '/api/client-returns/11111111-1111-4111-8111-111111111111/refunds',
+            token: cashier,
+            expected: 403,
+            body: { method: 'transfer', amount: 10, reference: 'TRF-1' }
+        },
+        {
+            name: 'warehouse cannot refund a return',
+            method: 'POST',
+            endpoint: '/api/client-returns/11111111-1111-4111-8111-111111111111/refunds',
+            token: warehouse,
+            expected: 403,
+            body: { method: 'cash', amount: 10 }
+        },
+        {
+            name: 'cashier refunding an unknown return in cash gets 404, not 403',
+            method: 'POST',
+            endpoint: '/api/client-returns/11111111-1111-4111-8111-111111111111/refunds',
+            token: cashier,
+            expected: 404,
+            body: { method: 'cash', amount: 10 }
+        },
+        {
             name: 'cashier cannot take a return without its sale',
             method: 'POST',
             endpoint: '/api/client-returns',

@@ -44,6 +44,7 @@ test('ADR-017: a charged shipping is billed and a return can give it back once',
     const [[shippingLine]] = await pool.query("SELECT total_line FROM invoice_items WHERE invoice_id = ? AND adjustment_kind = 'shipping'", [invoice.id]);
     assert.equal(Number(shippingLine.total_line), 3000);
 
+    await pool.query("UPDATE orders SET status = 'delivered' WHERE id = ?", [order.id]);
     const first = await returnsService.createReturn({ order_id: order.id, reason: 'Arrepentimiento', refund_shipping: true, items: [{ product_id: productId, quantity: 1 }] });
     const approved = await returnsService.approveReturn(first.id, null);
     assert.equal(approved.total_amount, 3121, 'one unit (121) plus the shipping (3000)');
@@ -52,6 +53,7 @@ test('ADR-017: a charged shipping is billed and a return can give it back once',
     assert.equal(lines.reduce((sum, line) => sum + cents(line.debit), 0), lines.reduce((sum, line) => sum + cents(line.credit), 0));
 
     // The shipping is given back once: a second return asking for it gets only the product.
+    await pool.query("UPDATE orders SET status = 'delivered' WHERE id = ?", [order.id]);
     const second = await returnsService.createReturn({ order_id: order.id, reason: 'Arrepentimiento', refund_shipping: true, items: [{ product_id: productId, quantity: 1 }] });
     const secondApproved = await returnsService.approveReturn(second.id, null);
     assert.equal(secondApproved.total_amount, 121);
@@ -146,7 +148,9 @@ test('ADR-017 / AUD-006: two returns approved at the same time give the shipping
         items: [{ product_id: productId, quantity: 2 }],
     }, null);
     const invoice = await salesService.createInvoice(order.id, { invoice_type: 'B', point_of_sale: 95 }, null);
+    await pool.query("UPDATE orders SET status = 'delivered' WHERE id = ?", [order.id]);
     const first = await returnsService.createReturn({ order_id: order.id, reason: 'Cambio', refund_shipping: true, items: [{ product_id: productId, quantity: 1 }] });
+    await pool.query("UPDATE orders SET status = 'delivered' WHERE id = ?", [order.id]);
     const second = await returnsService.createReturn({ order_id: order.id, reason: 'Cambio', refund_shipping: true, items: [{ product_id: productId, quantity: 1 }] });
     const results = await Promise.all([returnsService.approveReturn(first.id, null), returnsService.approveReturn(second.id, null)]);
     assert.equal(results.reduce((sum, result) => sum + cents(result.shipping_refund_amount), 0), 100000, 'the shipping once');
@@ -162,6 +166,7 @@ test('ADR-017 / AUD-006: the shipping cannot change once the order has collectio
         (err) => err.responseBody?.error === 'order_has_payments');
 
     const other = await createOrder.execute({ items: [{ product_id: productId, quantity: 1 }] }, null);
+    await pool.query("UPDATE orders SET status = 'delivered' WHERE id = ?", [other.id]);
     await returnsService.createReturn({ order_id: other.id, reason: 'Cambio', items: [{ product_id: productId, quantity: 1 }] });
     await assert.rejects(() => salesService.updateOrderShipping(other.id, { amount: 500, charge_customer: true }, null),
         (err) => err.responseBody?.error === 'order_has_returns');
@@ -184,10 +189,12 @@ test('ADR-018: a return whose credit note was cancelled no longer counts as havi
         items: [{ product_id: productId, quantity: 2 }],
     }, null);
     await salesService.createInvoice(order.id, { invoice_type: 'B', point_of_sale: 95 }, null);
+    await pool.query("UPDATE orders SET status = 'delivered' WHERE id = ?", [order.id]);
     const first = await returnsService.createReturn({ order_id: order.id, reason: 'Cambio', refund_shipping: true, items: [{ product_id: productId, quantity: 1 }] });
     const approved = await returnsService.approveReturn(first.id, null);
     assert.equal(approved.shipping_refund_amount, 800);
     await pool.query("UPDATE credit_notes SET status = 'cancelled' WHERE reference_type = 'return' AND reference_id = ?", [first.id]);
+    await pool.query("UPDATE orders SET status = 'delivered' WHERE id = ?", [order.id]);
     const second = await returnsService.createReturn({ order_id: order.id, reason: 'Cambio', refund_shipping: true, items: [{ product_id: productId, quantity: 1 }] });
     const secondApproved = await returnsService.approveReturn(second.id, null);
     assert.equal(secondApproved.shipping_refund_amount, 800);

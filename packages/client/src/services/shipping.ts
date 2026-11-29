@@ -21,7 +21,7 @@ export type CarrierInput = {
 
 export type ShipmentStatus =
     | "dispatched" | "in_transit" | "at_branch" | "out_for_delivery" | "delivery_failed"
-    | "delayed" | "returned_to_sender" | "lost" | "delivered";
+    | "delayed" | "returned_to_sender" | "lost" | "delivered" | "cancelled";
 
 export type ShipmentEvent = {
     id: string;
@@ -104,6 +104,7 @@ export const SHIPMENT_STATUS_LABEL: Record<ShipmentStatus, string> = {
     delayed: "Demorado",
     returned_to_sender: "Devuelto al remitente",
     lost: "Extraviado",
+    cancelled: "Anulado (pedido anulado)",
     delivered: "Entregado",
 };
 
@@ -111,7 +112,11 @@ export const SHIPMENT_EVENT_OPTIONS: ShipmentEventStatus[] = [
     "in_transit", "at_branch", "out_for_delivery", "delivery_failed", "delayed", "returned_to_sender", "lost",
 ];
 
-const FINAL_STATUSES: ShipmentStatus[] = ["delivered", "returned_to_sender", "lost"];
+const FINAL_STATUSES: ShipmentStatus[] = ["delivered", "returned_to_sender", "lost", "cancelled"];
+/** Estados que piden atención: se muestran destacados. */
+export const PROBLEM_STATUSES: ShipmentStatus[] = ["delivery_failed", "delayed", "returned_to_sender", "lost"];
+/** Novedades que cierran el envío o necesitan explicación. */
+export const CLOSING_EVENT_STATUSES: ShipmentStatus[] = ["returned_to_sender", "lost"];
 export const isShipmentOpen = (status: ShipmentStatus) => !FINAL_STATUSES.includes(status);
 
 // Destino en una línea: dirección, localidad, provincia y código postal, lo que haya.

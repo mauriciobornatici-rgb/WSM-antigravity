@@ -6,7 +6,7 @@ import { hasPermission, PERMISSIONS } from "@wsm/common";
 import { useAuth } from "@/context/AuthContext";
 import { showErrorToast } from "@/lib/errorHandling";
 import {
-    SHIPMENT_EVENT_OPTIONS, SHIPMENT_STATUS_LABEL, isShipmentOpen, shipmentDestination, shippingApi,
+    CLOSING_EVENT_STATUSES, PROBLEM_STATUSES, SHIPMENT_EVENT_OPTIONS, SHIPMENT_STATUS_LABEL, isShipmentOpen, shipmentDestination, shippingApi,
     type Carrier, type Shipment, type ShipmentEventStatus, type ShipmentFilter,
 } from "@/services/shipping";
 import { ArgentinaDateInput } from "@/components/common/ArgentinaDateInput";
@@ -28,13 +28,13 @@ const FILTERS: Array<{ value: ShipmentFilter | "all"; label: string }> = [
     { value: "all", label: "Todos" },
 ];
 
-const dateTime = (value?: string | null) => (value ? new Date(value).toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short" }) : "—");
-const dateOnly = (value?: string | null) => (value ? new Date(value).toLocaleDateString("es-AR") : "—");
+const dateTime = (value?: string | null) => (value ? new Date(value).toLocaleString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "America/Argentina/Buenos_Aires" }) : "—");
+const dateOnly = (value?: string | null) => (value ? new Date(value).toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "America/Argentina/Buenos_Aires" }) : "—");
 
 function StatusBadge({ shipment }: { shipment: Pick<Shipment, "status" | "overdue"> }) {
     return (
         <span className="inline-flex flex-wrap items-center gap-1">
-            <Badge variant={shipment.status === "delivered" ? "default" : "outline"}>{SHIPMENT_STATUS_LABEL[shipment.status]}</Badge>
+            <Badge variant={shipment.status === "delivered" ? "default" : PROBLEM_STATUSES.includes(shipment.status) ? "destructive" : "outline"}>{SHIPMENT_STATUS_LABEL[shipment.status]}</Badge>
             {shipment.overdue ? (
                 <Badge variant="outline" className="border-amber-500/50 text-amber-800 dark:text-amber-300">
                     <AlertTriangle className="mr-1 h-3 w-3" aria-hidden="true" /> Fecha vencida
@@ -104,13 +104,13 @@ export default function ShipmentsPage() {
 
                     {shipmentsQuery.isError ? (
                         <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">
-                            <span>No pudimos cargar los envíos.</span>
+                            <span>No pudimos cargar los envíos. Revisá la conexión y reintentá.</span>
                             <Button size="sm" variant="outline" onClick={() => void shipmentsQuery.refetch()}>Reintentar</Button>
                         </div>
                     ) : null}
 
                     <div className="overflow-x-auto rounded-md border">
-                        <Table className="min-w-[860px]">
+                        <Table className="min-w-[860px]" aria-label="Envíos">
                             <TableHeader>
                                 <TableRow>
                                     <TableHead>Cliente</TableHead>
@@ -125,8 +125,8 @@ export default function ShipmentsPage() {
                             <TableBody>
                                 {shipmentsQuery.isLoading ? (
                                     <TableRow><TableCell colSpan={7} className="py-8 text-center text-muted-foreground">Cargando envíos…</TableCell></TableRow>
-                                ) : shipments.length === 0 ? (
-                                    <TableRow><TableCell colSpan={7} className="py-8 text-center text-muted-foreground">No hay envíos para este filtro.</TableCell></TableRow>
+                                ) : shipmentsQuery.isError ? null : shipments.length === 0 ? (
+                                    <TableRow><TableCell colSpan={7} className="py-8 text-center text-muted-foreground">No hay envíos para este filtro. Los envíos se crean al despachar un pedido en Pedidos.</TableCell></TableRow>
                                 ) : shipments.map((shipment) => (
                                     <TableRow key={shipment.id} className={shipment.overdue ? "bg-amber-500/5" : undefined}>
                                         <TableCell>
@@ -179,7 +179,7 @@ export default function ShipmentsPage() {
                                 {carriers.length === 0 ? (
                                     <TableRow>
                                         <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">
-                                            {carriersQuery.isLoading ? "Cargando…" : "Todavía no cargaste transportistas."}
+                                            {carriersQuery.isLoading ? "Cargando…" : carriersQuery.isError ? "No pudimos cargar los transportistas. Revisá la conexión y recargá la página." : "Todavía no cargaste transportistas."}
                                         </TableCell>
                                     </TableRow>
                                 ) : carriers.map((carrier) => (
@@ -245,7 +245,23 @@ function ShipmentDialog({ shipmentId, canDispatch, onClose, onChanged }: {
     });
     const shipment = detailQuery.data;
 
+    const closesShipment = CLOSING_EVENT_STATUSES.includes(status);
+    const needsDetail = closesShipment || status === "delivery_failed";
+    const [eventError, setEventError] = useState("");
+    const [confirmClose, setConfirmClose] = useState(false);
+
     async function addEvent() {
+        if (needsDetail && description.trim().length === 0) {
+            setEventError("Contá qué pasó con el envío.");
+            return;
+        }
+        if (closesShipment && !confirmClose) {
+            setEventError("");
+            setConfirmClose(true);
+            return;
+        }
+        setEventError("");
+        setConfirmClose(false);
         try {
             await eventMutation.mutateAsync();
             toast.success("Novedad registrada");
@@ -261,7 +277,7 @@ function ShipmentDialog({ shipmentId, canDispatch, onClose, onChanged }: {
         <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
             <DialogContent className="w-[95vw] max-h-[92vh] overflow-y-auto sm:max-w-2xl">
                 <DialogHeader>
-                    <DialogTitle>Seguimiento del envío</DialogTitle>
+                    <DialogTitle>Seguimiento del envío{shipment ? ` de ${shipment.recipient_name || shipment.order_customer_name || "Consumidor final"}` : ""}</DialogTitle>
                     <DialogDescription>Quién pidió, con quién salió, a dónde va y qué pasó en el camino.</DialogDescription>
                 </DialogHeader>
                 {detailQuery.isLoading ? <p className="py-6 text-center text-muted-foreground">Cargando…</p> : null}
@@ -277,7 +293,7 @@ function ShipmentDialog({ shipmentId, canDispatch, onClose, onChanged }: {
                                     {shipment.carrier_name || "Sin transportista"} · <span className="font-mono">{shipment.tracking_code || "sin código"}</span>
                                     {shipment.tracking_url ? (
                                         <a href={shipment.tracking_url} target="_blank" rel="noopener noreferrer" className="ml-2 inline-flex items-center gap-1 text-primary underline">
-                                            Ver en el transportista <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                                            Ver en el transportista <ExternalLink className="h-3 w-3" aria-hidden="true" /><span className="sr-only"> (se abre en otra pestaña)</span>
                                         </a>
                                     ) : null}
                                 </dd>
@@ -286,7 +302,7 @@ function ShipmentDialog({ shipmentId, canDispatch, onClose, onChanged }: {
                             <div className="sm:col-span-2"><dt className="text-xs text-muted-foreground">Destino</dt><dd>{shipmentDestination(shipment)}</dd></div>
                             <div><dt className="text-xs text-muted-foreground">Para</dt><dd>{shipment.recipient_name || "—"}{shipment.recipient_phone ? ` · ${shipment.recipient_phone}` : ""}</dd></div>
                             <div><dt className="text-xs text-muted-foreground">Despachó</dt><dd>{shipment.dispatched_by_name || "—"} · {dateTime(shipment.dispatched_at)}</dd></div>
-                            <div><dt className="text-xs text-muted-foreground">Debía llegar</dt><dd>{dateOnly(shipment.estimated_delivery)}</dd></div>
+                            <div><dt className="text-xs text-muted-foreground">Llegada estimada</dt><dd>{dateOnly(shipment.estimated_delivery)}</dd></div>
                             <div>
                                 <dt className="text-xs text-muted-foreground">Llegó</dt>
                                 <dd>
@@ -299,6 +315,7 @@ function ShipmentDialog({ shipmentId, canDispatch, onClose, onChanged }: {
 
                         <section aria-labelledby="shipment-history">
                             <h3 id="shipment-history" className="mb-2 text-sm font-semibold">Historial</h3>
+                            {(shipment.events ?? []).length === 0 ? <p className="text-sm text-muted-foreground">Todavía no hay novedades.</p> : null}
                             <ol className="space-y-2 border-l pl-4">
                                 {(shipment.events ?? []).map((event) => (
                                     <li key={event.id} className="text-sm">
@@ -323,7 +340,7 @@ function ShipmentDialog({ shipmentId, canDispatch, onClose, onChanged }: {
                                 <div className="grid gap-3 sm:grid-cols-2">
                                     <div className="space-y-1">
                                         <Label htmlFor="shipment-event-status">Qué pasó</Label>
-                                        <Select value={status} onValueChange={(value) => setStatus(value as ShipmentEventStatus)}>
+                                        <Select value={status} onValueChange={(value) => { setStatus(value as ShipmentEventStatus); setConfirmClose(false); setEventError(""); }}>
                                             <SelectTrigger id="shipment-event-status" className="h-11 lg:h-9"><SelectValue /></SelectTrigger>
                                             <SelectContent>
                                                 {SHIPMENT_EVENT_OPTIONS.map((option) => <SelectItem key={option} value={option}>{SHIPMENT_STATUS_LABEL[option]}</SelectItem>)}
@@ -335,18 +352,24 @@ function ShipmentDialog({ shipmentId, canDispatch, onClose, onChanged }: {
                                         <Input id="shipment-event-location" className="h-11 lg:h-9" value={location} maxLength={200} onChange={(event) => setLocation(event.target.value)} />
                                     </div>
                                     <div className="space-y-1 sm:col-span-2">
-                                        <Label htmlFor="shipment-event-description">Detalle</Label>
-                                        <Input id="shipment-event-description" className="h-11 lg:h-9" value={description} maxLength={500} onChange={(event) => setDescription(event.target.value)} />
+                                        <Label htmlFor="shipment-event-description">Detalle{needsDetail ? " *" : ""}</Label>
+                                        <Input id="shipment-event-description" className="h-11 lg:h-9" value={description} maxLength={500} aria-required={needsDetail} aria-invalid={Boolean(eventError)} aria-describedby={eventError ? "shipment-event-error" : undefined} onChange={(event) => { setDescription(event.target.value); setEventError(""); }} />
+                                        {eventError ? <p id="shipment-event-error" role="alert" className="text-sm text-destructive">{eventError}</p> : null}
                                     </div>
                                     <div className="space-y-1">
-                                        <Label htmlFor="shipment-event-eta">Nueva fecha estimada (si cambió)</Label>
+                                        <Label htmlFor="shipment-event-eta">Nueva fecha estimada de entrega</Label>
                                         <ArgentinaDateInput id="shipment-event-eta" value={newEta} onChange={setNewEta} ariaLabel="Nueva fecha estimada de entrega" />
                                     </div>
                                 </div>
                                 <p className="text-xs text-muted-foreground">La entrega se registra desde el pedido, donde se carga quién recibió.</p>
+                                {confirmClose ? (
+                                    <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">
+                                        Esto cierra el envío y no se puede reabrir. Si es correcto, tocá de nuevo el botón.
+                                    </p>
+                                ) : null}
                                 <div className="flex justify-end">
                                     <Button type="submit" className="h-11 lg:h-9" disabled={eventMutation.isPending}>
-                                        {eventMutation.isPending ? "Guardando..." : "Registrar novedad"}
+                                        {eventMutation.isPending ? "Guardando…" : confirmClose ? "Sí, cerrar el envío" : "Registrar novedad"}
                                     </Button>
                                 </div>
                             </form>
@@ -378,6 +401,11 @@ function CarrierDialog({ carrier, onClose, onSaved }: { carrier: Carrier | null;
             document.getElementById("carrier-name")?.focus();
             return;
         }
+        if (template.trim() && !/^https?:\/\//i.test(template.trim())) {
+            setError("La página de seguimiento tiene que empezar con https://");
+            document.getElementById("carrier-template")?.focus();
+            return;
+        }
         if (template.trim() && !template.includes("{code}")) {
             setError("La página de seguimiento tiene que incluir {code} donde va el código");
             document.getElementById("carrier-template")?.focus();
@@ -396,7 +424,7 @@ function CarrierDialog({ carrier, onClose, onSaved }: { carrier: Carrier | null;
 
     return (
         <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-            <DialogContent className="w-[95vw] sm:max-w-lg">
+            <DialogContent className="w-[95vw] max-h-[92vh] overflow-y-auto sm:max-w-lg">
                 <DialogHeader>
                     <DialogTitle>{carrier ? "Editar transportista" : "Nuevo transportista"}</DialogTitle>
                     <DialogDescription>Con estos datos se arma el enlace de seguimiento de cada envío.</DialogDescription>
@@ -422,7 +450,7 @@ function CarrierDialog({ carrier, onClose, onSaved }: { carrier: Carrier | null;
                             onChange={(event) => setTemplate(event.target.value)}
                         />
                         <p id="carrier-template-help" className="text-xs text-muted-foreground">
-                            Escribí {"{code}"} donde va el código de seguimiento. Es opcional.
+                            Es opcional. Abrí un envío en la página del transportista, copiá la dirección y reemplazá el número de seguimiento por {"{code}"}.
                         </p>
                     </div>
                     <div className="space-y-1">

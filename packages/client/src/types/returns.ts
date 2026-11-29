@@ -21,16 +21,24 @@ export type ClientReturnItemRow = {
     unit_price: number;
     vat_rate?: number;
     condition_status?: string;
+    reason_code?: string;
+    item_condition?: string;
 };
 
 export type ClientReturnRow = {
     id: string;
     created_at: string;
     client_name: string;
+    client_id?: string;
     order_id?: string;
     reason: string;
     status: string;
     total_amount: number;
+    // Lo que ya se le devolvió en dinero; el resto queda como saldo a favor.
+    refunded_amount: number;
+    channel?: string;
+    closed_reason?: string;
+    received_by_name?: string;
     items?: ClientReturnItemRow[];
 };
 

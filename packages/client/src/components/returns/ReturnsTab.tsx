@@ -15,7 +15,8 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { QueryErrorBanner, QueryLoadingState } from "./QueryStates"
-import { mapClientReturnRows, returnStatusLabel, RETURN_ITEM_CONDITIONS, RETURN_REASONS } from "./helpers"
+import { mapClientReturnRows, returnChannelLabel, returnItemsSummary, returnStatusLabel, returnsToStockDamaged, RETURN_ITEM_CONDITIONS, RETURN_REASONS } from "./helpers"
+import { RefundReturnDialog } from "./RefundReturnDialog"
 import type { ClientReturnRow, ReturnFormItem, OrderReturnSourceItem } from "@/types/returns"
 import type { Client } from "@/types"
 import { useAuth } from "@/context/AuthContext"
@@ -45,9 +46,11 @@ export function ReturnsTab() {
         queryFn: () => api.getClients(),
     })
 
+    // Los pedidos solo hacen falta para cargar una devolución: se piden al abrir el diálogo.
     const ordersQuery = useQuery({
         queryKey: queryKeys.orders.all,
         queryFn: () => api.getOrders(),
+        enabled: createOpen,
     })
 
     const createReturnMutation = useMutation({
@@ -62,6 +65,10 @@ export function ReturnsTab() {
     const canDecide = hasPermission(user?.role, PERMISSIONS.RETURNS_APPROVE)
     const [decision, setDecision] = useState<{ id: string; kind: "reject" | "cancel" } | null>(null)
     const [decisionReason, setDecisionReason] = useState("")
+    const [decisionError, setDecisionError] = useState("")
+    const [approving, setApproving] = useState<ClientReturnRow | null>(null)
+    const [refunding, setRefunding] = useState<ClientReturnRow | null>(null)
+    const canRefund = hasPermission(user?.role, PERMISSIONS.CASH_MANAGE) || hasPermission(user?.role, PERMISSIONS.ACCOUNTING_MANAGE)
 
     const closeReturnMutation = useMutation({
         mutationFn: ({ id, kind, reason }: { id: string; kind: "reject" | "cancel"; reason: string }) =>
@@ -83,10 +90,12 @@ export function ReturnsTab() {
 
     const returns = returnsQuery.data ?? EMPTY_CLIENT_RETURNS
     const clients = clientsQuery.data ?? EMPTY_CLIENTS
-    const orders = ordersQuery.data ?? []
+    // Solo se devuelve lo que ya salió: pedidos despachados, entregados o completados.
+    const orders = (ordersQuery.data ?? []).filter((order) => ["dispatched", "delivered", "completed"].includes(order.status))
 
-    const loading = returnsQuery.isLoading || clientsQuery.isLoading || ordersQuery.isLoading
+    const loading = returnsQuery.isLoading
     const hasLoadError = returnsQuery.isError || clientsQuery.isError || ordersQuery.isError
+    const damagedToStock = returnItems.some(returnsToStockDamaged)
 
     function updateReturnItem(index: number, patch: Partial<ReturnFormItem>) {
         setReturnItems((current) => current.map((item, position) => (position === index ? { ...item, ...patch } : item)))
@@ -121,7 +130,15 @@ export function ReturnsTab() {
     async function handleCreateReturn() {
         const validItems = returnItems.filter((i) => i.quantity > 0)
         if (!orderId || validItems.length === 0) {
-            toast.error("Seleccioná una orden e indicá cantidades a devolver mayores a 0")
+            toast.error("Elegí el pedido e indicá cuántas unidades vuelven de al menos un producto.")
+            return
+        }
+        if (validItems.some((item) => !item.reason_code || !item.item_condition)) {
+            toast.error("Indicá por qué lo devuelve y en qué estado volvió cada producto.")
+            return
+        }
+        if (validItems.some(returnsToStockDamaged)) {
+            toast.error("Un producto dañado o con falla no puede volver al stock: elegí otro destino.")
             return
         }
         try {
@@ -160,6 +177,7 @@ export function ReturnsTab() {
         try {
             await approveReturnMutation.mutateAsync(id)
             toast.success("Devolución aprobada")
+            setApproving(null)
         } catch (error) {
             showErrorToast("No se pudo aprobar la devolución", error)
         }
@@ -169,7 +187,7 @@ export function ReturnsTab() {
         if (!decision) return
         const reason = decisionReason.trim()
         if (reason.length < 3) {
-            toast.error("Indicá el motivo")
+            setDecisionError("Escribí el motivo (al menos 3 letras).")
             return
         }
         try {
@@ -177,6 +195,7 @@ export function ReturnsTab() {
             toast.success(decision.kind === "reject" ? "Devolución rechazada" : "Devolución anulada")
             setDecision(null)
             setDecisionReason("")
+            setDecisionError("")
         } catch (error) {
             showErrorToast("No se pudo guardar la decisión", error)
         }
@@ -205,68 +224,80 @@ export function ReturnsTab() {
                             <TableHeader>
                                 <TableRow>
                                     <TableHead>Fecha</TableHead>
-                                    <TableHead>Orden</TableHead>
                                     <TableHead>Cliente</TableHead>
-                                    <TableHead>Motivo</TableHead>
+                                    <TableHead>Por qué volvió</TableHead>
                                     <TableHead>Estado</TableHead>
-                                    <TableHead className="text-right">Monto</TableHead>
+                                    <TableHead className="text-right">Importe</TableHead>
+                                    <TableHead className="text-right">Reintegrado</TableHead>
                                     <TableHead className="text-right">Acciones</TableHead>
                                 </TableRow>
                             </TableHeader>
                             <TableBody>
-                                {returns.length === 0 ? (
+                                {returns.length === 0 && !returnsQuery.isError ? (
                                     <TableRow>
                                         <TableCell colSpan={7} className="h-20 text-center text-muted-foreground">
-                                            Sin devoluciones.
+                                            Todavía no hay devoluciones. Cargá una con "Nueva devolución".
                                         </TableCell>
                                     </TableRow>
                                 ) : (
-                                    returns.map((row) => (
+                                    returns.map((row) => {
+                                        const remaining = Math.round((row.total_amount - row.refunded_amount) * 100) / 100
+                                        const summary = returnItemsSummary(row.items)
+                                        return (
                                         <TableRow key={row.id}>
-                                            <TableCell>{new Date(row.created_at).toLocaleDateString("es-AR")}</TableCell>
                                             <TableCell>
-                                                {row.order_id ? (
-                                                    <Badge variant="secondary" className="font-mono text-xs">
-                                                        {row.order_id.slice(0, 8)}
-                                                    </Badge>
-                                                ) : (
-                                                    "-"
-                                                )}
+                                                {new Date(row.created_at).toLocaleDateString("es-AR", { timeZone: "America/Argentina/Buenos_Aires" })}
+                                                <span className="block text-xs text-muted-foreground">{returnChannelLabel(row.channel)}</span>
                                             </TableCell>
-                                            <TableCell>{row.client_name}</TableCell>
-                                            <TableCell>{row.reason}</TableCell>
+                                            <TableCell>
+                                                {row.client_name}
+                                                {row.received_by_name ? <span className="block text-xs text-muted-foreground">Recibió: {row.received_by_name}</span> : null}
+                                            </TableCell>
+                                            <TableCell>
+                                                {summary || row.reason || "Sin indicar"}
+                                                {summary && row.reason ? <span className="block text-xs text-muted-foreground">{row.reason}</span> : null}
+                                            </TableCell>
                                             <TableCell>
                                                 <Badge variant={row.status === "approved" ? "default" : "outline"}>
                                                     {returnStatusLabel(row.status)}
                                                 </Badge>
+                                                {row.closed_reason ? <span className="mt-1 block text-xs text-muted-foreground">{row.closed_reason}</span> : null}
                                             </TableCell>
                                             <TableCell className="text-right font-mono font-bold">
                                                 {formatMoney(row.total_amount)}
                                             </TableCell>
+                                            <TableCell className="text-right font-mono">
+                                                {row.status === "approved" ? (
+                                                    <>
+                                                        {formatMoney(row.refunded_amount)}
+                                                        {remaining > 0 ? <span className="block text-xs font-sans text-muted-foreground">{formatMoney(remaining)} a favor</span> : null}
+                                                    </>
+                                                ) : "-"}
+                                            </TableCell>
                                             <TableCell className="text-right">
                                                 {row.status === "pending" && canDecide ? (
                                                     <div className="flex flex-wrap justify-end gap-2">
-                                                        <Button
-                                                            size="sm"
-                                                            variant="outline"
-                                                            disabled={approveReturnMutation.isPending}
-                                                            onClick={() => void handleApproveReturn(row.id)}
-                                                        >
+                                                        <Button size="sm" variant="outline" className="min-h-11 lg:min-h-8" aria-label={`Aprobar la devolución de ${row.client_name}`} onClick={() => setApproving(row)}>
                                                             Aprobar
                                                         </Button>
-                                                        <Button size="sm" variant="outline" onClick={() => setDecision({ id: row.id, kind: "reject" })}>
+                                                        <Button size="sm" variant="outline" className="min-h-11 lg:min-h-8" aria-label={`Rechazar la devolución de ${row.client_name}`} onClick={() => setDecision({ id: row.id, kind: "reject" })}>
                                                             Rechazar
                                                         </Button>
-                                                        <Button size="sm" variant="ghost" onClick={() => setDecision({ id: row.id, kind: "cancel" })}>
+                                                        <Button size="sm" variant="ghost" className="min-h-11 lg:min-h-8" aria-label={`Anular la devolución de ${row.client_name}`} onClick={() => setDecision({ id: row.id, kind: "cancel" })}>
                                                             Anular
                                                         </Button>
                                                     </div>
                                                 ) : row.status === "pending" ? (
                                                     <span className="text-xs text-muted-foreground">La aprueba un gerente</span>
+                                                ) : row.status === "approved" && remaining > 0 && canRefund ? (
+                                                    <Button size="sm" variant="outline" className="min-h-11 lg:min-h-8" aria-label={`Reintegrar la devolución de ${row.client_name}`} onClick={() => setRefunding(row)}>
+                                                        Reintegrar
+                                                    </Button>
                                                 ) : null}
                                             </TableCell>
                                         </TableRow>
-                                    ))
+                                        )
+                                    })
                                 )}
                             </TableBody>
                         </Table>
@@ -274,7 +305,28 @@ export function ReturnsTab() {
                 ) : null}
             </CardContent>
 
-            <Dialog open={Boolean(decision)} onOpenChange={(open) => { if (!open) { setDecision(null); setDecisionReason("") } }}>
+            <RefundReturnDialog row={refunding} onClose={() => setRefunding(null)} />
+
+            <Dialog open={Boolean(approving)} onOpenChange={(open) => { if (!open) setApproving(null) }}>
+                <DialogContent className="sm:max-w-md">
+                    <DialogHeader>
+                        <DialogTitle>Aprobar la devolución</DialogTitle>
+                        <DialogDescription>
+                            {approving
+                                ? `Devolución de ${approving.client_name}. Se genera la nota de crédito y cada unidad va al destino indicado (stock, proveedor o pérdida). No se puede deshacer.`
+                                : ""}
+                        </DialogDescription>
+                    </DialogHeader>
+                    <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                        <Button variant="outline" className="h-11 lg:h-9" onClick={() => setApproving(null)}>Volver</Button>
+                        <Button className="h-11 lg:h-9" disabled={approveReturnMutation.isPending} onClick={() => { if (approving) void handleApproveReturn(approving.id) }}>
+                            {approveReturnMutation.isPending ? "Aprobando…" : "Aprobar"}
+                        </Button>
+                    </div>
+                </DialogContent>
+            </Dialog>
+
+            <Dialog open={Boolean(decision)} onOpenChange={(open) => { if (!open) { setDecision(null); setDecisionReason(""); setDecisionError("") } }}>
                 <DialogContent className="sm:max-w-md">
                     <DialogHeader>
                         <DialogTitle>{decision?.kind === "reject" ? "Rechazar la devolución" : "Anular la devolución"}</DialogTitle>
@@ -284,66 +336,65 @@ export function ReturnsTab() {
                                 : "Se cargó por error. No mueve stock ni genera nota de crédito."}
                         </DialogDescription>
                     </DialogHeader>
-                    <div className="space-y-2">
-                        <Label htmlFor="return-decision-reason">Motivo *</Label>
-                        <Input
-                            id="return-decision-reason"
-                            value={decisionReason}
-                            onChange={(event) => setDecisionReason(event.target.value)}
-                            maxLength={500}
-                        />
-                    </div>
-                    <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-                        <Button variant="outline" onClick={() => { setDecision(null); setDecisionReason("") }}>Volver</Button>
-                        <Button onClick={() => void handleCloseReturn()} disabled={closeReturnMutation.isPending}>
-                            {decision?.kind === "reject" ? "Rechazar" : "Anular"}
-                        </Button>
-                    </div>
+                    <form className="space-y-4" noValidate onSubmit={(event) => { event.preventDefault(); void handleCloseReturn() }}>
+                        <div className="space-y-2">
+                            <Label htmlFor="return-decision-reason">Motivo *</Label>
+                            <Input
+                                id="return-decision-reason"
+                                className="h-11 lg:h-9"
+                                value={decisionReason}
+                                onChange={(event) => { setDecisionReason(event.target.value); setDecisionError("") }}
+                                maxLength={500}
+                                aria-required="true"
+                                aria-invalid={Boolean(decisionError)}
+                                aria-describedby={decisionError ? "return-decision-error" : undefined}
+                            />
+                            {decisionError ? <p id="return-decision-error" role="alert" className="text-sm text-destructive">{decisionError}</p> : null}
+                        </div>
+                        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                            <Button type="button" variant="outline" className="h-11 lg:h-9" onClick={() => { setDecision(null); setDecisionReason(""); setDecisionError("") }}>Volver</Button>
+                            <Button type="submit" variant="destructive" className="h-11 lg:h-9" disabled={closeReturnMutation.isPending}>
+                                {closeReturnMutation.isPending ? "Guardando…" : decision?.kind === "reject" ? "Rechazar" : "Anular"}
+                            </Button>
+                        </div>
+                    </form>
                 </DialogContent>
             </Dialog>
             <Dialog open={createOpen} onOpenChange={setCreateOpen}>
                 <DialogContent className="w-[95vw] max-h-[92vh] overflow-y-auto sm:max-w-3xl">
                     <DialogHeader>
                         <DialogTitle>Nueva devolución</DialogTitle>
-                        <DialogDescription>Registrá mercadería devuelta vinculada a una orden.</DialogDescription>
+                        <DialogDescription>Registrá la mercadería que vuelve de un pedido ya despachado o entregado.</DialogDescription>
                     </DialogHeader>
                     <div className="space-y-4">
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                             <div className="space-y-2">
-                                <Label>Orden de Venta</Label>
+                                <Label htmlFor="return-order">Pedido *</Label>
                                 <Select value={orderId} onValueChange={handleOrderChange}>
-                                    <SelectTrigger>
-                                        <SelectValue placeholder="Seleccionar orden" />
+                                    <SelectTrigger id="return-order" className="h-11 lg:h-9">
+                                        <SelectValue placeholder={ordersQuery.isLoading ? "Cargando pedidos…" : "Elegí el pedido"} />
                                     </SelectTrigger>
                                     <SelectContent>
                                         {orders.map((order) => (
                                             <SelectItem key={order.id} value={order.id}>
-                                                {order.id.slice(0, 8)} -{" "}
-                                                {new Date(order.created_at).toLocaleDateString("es-AR")}
+                                                {order.client_name || order.customer_name || "Consumidor final"} ·{" "}
+                                                {new Date(order.created_at).toLocaleDateString("es-AR", { timeZone: "America/Argentina/Buenos_Aires" })} ·{" "}
+                                                {formatMoney(order.total_amount)}
                                             </SelectItem>
                                         ))}
                                     </SelectContent>
                                 </Select>
                             </div>
-                            <div className="space-y-2">
-                                <Label>Cliente</Label>
-                                <Select value={clientId} onValueChange={setClientId} disabled>
-                                    <SelectTrigger>
-                                        <SelectValue placeholder="Consumidor final" />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {clients.map((client) => (
-                                            <SelectItem key={client.id} value={client.id}>
-                                                {client.name}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
+                            <div className="space-y-1">
+                                <p className="text-sm font-medium">Cliente</p>
+                                <p className="flex min-h-11 items-center text-sm lg:min-h-9">
+                                    {clients.find((client) => client.id === clientId)?.name || "Consumidor final"}
+                                </p>
                             </div>
                         </div>
                         <div className="grid gap-3 sm:grid-cols-2">
                             <div className="space-y-2">
-                                <Label htmlFor="return-channel">Cómo volvió la mercadería</Label>
+                                <Label htmlFor="return-channel">Cómo llegó la mercadería</Label>
                                 <Select value={channel} onValueChange={(value) => setChannel(value as "counter" | "shipment")}>
                                     <SelectTrigger id="return-channel" className="h-11 lg:h-9"><SelectValue /></SelectTrigger>
                                     <SelectContent>
@@ -386,7 +437,7 @@ export function ReturnsTab() {
 
                         {orderId && returnItems.length > 0 && (
                             <div className="border-t pt-4">
-                                <Label className="mb-2 block font-semibold">Ítems de la orden</Label>
+                                <h3 className="mb-2 text-sm font-semibold">Productos del pedido</h3>
                                 <div className="space-y-3">
                                     {returnItems.map((item, index) => (
                                         <div
@@ -394,31 +445,32 @@ export function ReturnsTab() {
                                             className="grid grid-cols-1 gap-3 rounded-lg border p-3 sm:grid-cols-12 items-center"
                                         >
                                             <div className="sm:col-span-4">
-                                                <Label className="text-xs text-muted-foreground block">Producto</Label>
+                                                <span className="text-xs text-muted-foreground block">Producto</span>
                                                 <span className="text-sm font-medium">{item.product_name}</span>
                                             </div>
                                             <div className="sm:col-span-3">
-                                                <Label className="text-xs text-muted-foreground block">
+                                                <Label htmlFor={`return-qty-${index}`} className="text-xs text-muted-foreground block">
                                                     Cantidad a devolver
                                                 </Label>
                                                 <div className="flex items-center gap-2">
                                                     <Input
+                                                        id={`return-qty-${index}`}
                                                         type="number"
+                                                        inputMode="numeric"
                                                         min="0"
                                                         max={item.max_quantity}
+                                                        step="1"
                                                         value={item.quantity}
+                                                        aria-label={`Cantidad a devolver de ${item.product_name}, máximo ${item.max_quantity}`}
                                                         onChange={(e) => {
-                                                            const newItems = [...returnItems]
-                                                            const it = newItems[index]
-                                                            if (it) {
-                                                                it.quantity = Number(e.target.value)
-                                                                setReturnItems(newItems)
-                                                            }
+                                                            const typed = Math.trunc(Number(e.target.value))
+                                                            const quantity = Number.isFinite(typed) ? Math.min(item.max_quantity, Math.max(0, typed)) : 0
+                                                            updateReturnItem(index, { quantity })
                                                         }}
-                                                        className="h-8 w-20"
+                                                        className="h-11 w-20 lg:h-8"
                                                     />
                                                     <span className="text-xs text-muted-foreground">
-                                                        / {item.max_quantity}
+                                                        de {item.max_quantity}
                                                     </span>
                                                 </div>
                                             </div>
@@ -434,8 +486,8 @@ export function ReturnsTab() {
                                                     <SelectContent>
                                                         <SelectItem value="sellable">Vuelve al stock</SelectItem>
                                                         <SelectItem value="supplier_rma">Se manda al proveedor</SelectItem>
-                                                        <SelectItem value="loss">Pérdida</SelectItem>
-                                                        <SelectItem value="rejected">No se acepta (sin garantía)</SelectItem>
+                                                        <SelectItem value="loss">Se da de baja (no sirve)</SelectItem>
+                                                        <SelectItem value="rejected">No se le acepta al cliente</SelectItem>
                                                     </SelectContent>
                                                 </Select>
                                             </div>
@@ -453,7 +505,7 @@ export function ReturnsTab() {
                                                 </Select>
                                             </div>
                                             <div className="sm:col-span-6">
-                                                <Label htmlFor={`return-condition-${index}`} className="text-xs text-muted-foreground block">Cómo volvió</Label>
+                                                <Label htmlFor={`return-condition-${index}`} className="text-xs text-muted-foreground block">Estado en que volvió</Label>
                                                 <Select value={item.item_condition || "none"} onValueChange={(val) => updateReturnItem(index, { item_condition: val === "none" ? "" : val })}>
                                                     <SelectTrigger id={`return-condition-${index}`} className="h-11 lg:h-8">
                                                         <SelectValue />
@@ -470,12 +522,17 @@ export function ReturnsTab() {
                             </div>
                         )}
                     </div>
+                    {damagedToStock ? (
+                        <p role="alert" className="mt-3 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
+                            Hay un producto dañado o con falla que vuelve al stock. Elegí "Se manda al proveedor" o "Se da de baja".
+                        </p>
+                    ) : null}
                     <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end mt-4">
-                        <Button variant="outline" onClick={() => setCreateOpen(false)}>
+                        <Button variant="outline" className="h-11 lg:h-9" onClick={() => setCreateOpen(false)}>
                             Cancelar
                         </Button>
-                        <Button onClick={() => void handleCreateReturn()} disabled={createReturnMutation.isPending}>
-                            Guardar
+                        <Button className="h-11 lg:h-9" onClick={() => void handleCreateReturn()} disabled={createReturnMutation.isPending}>
+                            {createReturnMutation.isPending ? "Guardando…" : "Guardar"}
                         </Button>
                     </div>
                 </DialogContent>

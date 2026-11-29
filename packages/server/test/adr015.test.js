@@ -150,7 +150,7 @@ function treasuryHarness(t, { treasuryBalance = 1000 } = {}) {
         calls.push({ sql: statement, params });
         if (statement.includes("FROM cash_shifts WHERE id = ? AND status = 'open' FOR UPDATE")) return [[{ id: 'shift-1' }]];
         if (statement.includes("FROM cash_shifts WHERE status = 'open'")) return [[{ id: 'shift-1' }]];
-        if (statement.includes('INSERT INTO shift_payments')) cashOut += params[2];
+        if (statement.includes('INSERT INTO shift_payments')) cashOut += params[3];
         if (statement.includes('FROM shift_payments')) return [[{ inflow: 500, outflow: cashOut }]];
         if (statement.includes('SELECT opening_balance')) return [[{ opening_balance: 0 }]];
         if (statement.includes('journal_entry_lines')) return [[{ balance: treasuryBalance }]];
@@ -224,7 +224,7 @@ test('treasury transfer from the drawer records a transfer_out of the open shift
     await treasuryService.transfer({ from: 'drawer', to: 'treasury', amount: 120 });
     const outflow = calls.find((call) => call.sql.includes('INSERT INTO shift_payments'));
     assert.ok(outflow);
-    assert.deepEqual([outflow.params[1], outflow.params[2], outflow.params[3]], ['shift-1', 120, 'transfer_out']);
+    assert.deepEqual([outflow.params[1], outflow.params[3], outflow.params[4]], ['shift-1', 120, 'transfer_out']);
     assert.deepEqual(journals[0].lines.map(({ account_code, debit, credit }) => [account_code, debit, credit]), [
         ['1.1.01.02', 120, 0],
         ['1.1.01.01', 0, 120]

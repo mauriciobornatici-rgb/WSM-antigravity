@@ -36,6 +36,7 @@ test('ADR-016: returning units one by one refunds exactly what the invoice charg
 
     const refunds = [];
     for (let unit = 0; unit < 3; unit++) {
+        await pool.query("UPDATE orders SET status = 'delivered' WHERE id = ?", [order.id]);
         const created = await returnsService.createReturn({ order_id: order.id, reason: 'Cambio', items: [{ product_id: productId, quantity: 1 }] });
         const approved = await returnsService.approveReturn(created.id, null);
         refunds.push(approved.total_amount);
@@ -116,6 +117,7 @@ test('ADR-016: with a coupon over three products, returning them one by one cred
     const [[stored]] = await pool.query('SELECT total_amount FROM invoices WHERE id = ?', [invoice.id]);
     assert.equal(Number(stored.total_amount), 200);
     for (const productId of ids) {
+        await pool.query("UPDATE orders SET status = 'delivered' WHERE id = ?", [order.id]);
         const created = await returnsService.createReturn({ order_id: order.id, reason: 'Arrepentimiento', items: [{ product_id: productId, quantity: 1 }] });
         await returnsService.approveReturn(created.id, null);
     }

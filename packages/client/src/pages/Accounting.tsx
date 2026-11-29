@@ -245,14 +245,15 @@ export default function AccountingPage() {
         }
 
         // Text cells are quoted and neutralized against Excel formulas (exportUtils).
-        const rows = journalEntries.flatMap((entry) => entry.lines.map((line, index) => ({
+        const rows = journalEntries.flatMap((entry) => entry.lines.map((line) => ({
             entry_number: entry.entry_number,
             date: new Date(entry.date).toLocaleDateString("es-AR"),
-            description: index === 0 ? entry.description : "",
+            // Repeated on every line: the sheet can be filtered and pivoted by entry.
+            description: entry.description,
             account_code: line.account_code,
             account_name: line.account_name,
-            debit: line.debit || "",
-            credit: line.credit || "",
+            debit: Number(line.debit) ? Number(line.debit) : "",
+            credit: Number(line.credit) ? Number(line.credit) : "",
             notes: line.notes || "",
         })));
         downloadCSV(`libro_diario_sports_erp_${todayInArgentina()}.csv`, convertToCSV(rows, [
@@ -322,7 +323,7 @@ export default function AccountingPage() {
         rows.push(["Diferencia de Balance", "", balanceSheet.totals.discrepancy]);
 
         downloadCSV(`balance_general_sports_erp_${todayInArgentina()}.csv`, convertToCSV(
-            rows.map(([name, code, balance]) => ({ name, code, balance })),
+            rows.map(([name, code, balance]) => ({ name, code, balance: balance === "" || balance == null ? "" : Number(balance) })),
             [{ key: "name", label: "Categoría / Cuenta" }, { key: "code", label: "Código" }, { key: "balance", label: "Saldo ($)" }],
             { separator: ";" },
         ));

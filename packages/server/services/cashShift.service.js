@@ -35,8 +35,8 @@ export async function calculateShiftExpectedBalance(connection, shiftId, { locki
  * paid in cash, ADR-014): one 'expense' line in the open shift so the drawer count and the
  * ledger agree, with no second posting. Runs in the caller's transaction.
  */
-export async function recordDrawerOutflow(connection, { registerId = null, amount, referenceId = null, type = 'expense' }) {
-    return recordDrawerMovement(connection, { registerId, amount, referenceId, type, direction: 'out' });
+export async function recordDrawerOutflow(connection, { registerId = null, amount, referenceId = null, type = 'expense', orderId = null }) {
+    return recordDrawerMovement(connection, { registerId, amount, referenceId, type, direction: 'out', orderId });
 }
 
 // Cash put into the drawer from another fund (e.g. from "Caja 2", ADR-015).
@@ -44,7 +44,7 @@ export async function recordDrawerInflow(connection, { registerId = null, amount
     return recordDrawerMovement(connection, { registerId, amount, referenceId, type: 'transfer_in', direction: 'in' });
 }
 
-async function recordDrawerMovement(connection, { registerId, amount, referenceId, type, direction }) {
+async function recordDrawerMovement(connection, { registerId, amount, referenceId, type, direction, orderId = null }) {
     // Find the open shift without locking (a locking scan over cash_shifts would lock every
     // historical shift and stall the POS), then lock only that row and re-check it is open.
     let shiftRows;
@@ -72,13 +72,14 @@ async function recordDrawerMovement(connection, { registerId, amount, referenceI
     if (direction === 'out' && value > before.expected_balance + 0.001) {
         throw businessError(409, { error: 'insufficient_cash', message: `No hay efectivo suficiente en la caja (disponible ${before.expected_balance.toFixed(2)}).` });
     }
+    const paymentId = crypto.randomUUID();
     await connection.query(
-        "INSERT INTO shift_payments (id, shift_id, order_id, payment_method, amount, type) VALUES (?, ?, NULL, 'cash', ?, ?)",
-        [crypto.randomUUID(), shiftId, value, type]
+        "INSERT INTO shift_payments (id, shift_id, order_id, payment_method, amount, type) VALUES (?, ?, ?, 'cash', ?, ?)",
+        [paymentId, shiftId, orderId, value, type]
     );
     const summary = await calculateShiftExpectedBalance(connection, shiftId, { locking: true });
     await connection.query('UPDATE cash_shifts SET expected_balance = ? WHERE id = ?', [summary.expected_balance, shiftId]);
-    return { shiftId, expected_balance: summary.expected_balance, referenceId };
+    return { shiftId, paymentId, expected_balance: summary.expected_balance, referenceId };
 }
 
 

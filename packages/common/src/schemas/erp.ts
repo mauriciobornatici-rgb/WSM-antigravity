@@ -33,7 +33,7 @@ export const orderDispatchSchema = z.object({
   shipping_method: z.enum(['pickup', 'delivery']),
   tracking_number: z.string().max(100).nullable().optional(),
   estimated_delivery: z.string().nullable().optional(), // standard string representation of date or iso date
-  shipping_address: z.string().nullable().optional(),
+  shipping_address: z.string().max(500).nullable().optional(),
   recipient_name: z.string().nullable().optional(),
   recipient_dni: z.string().nullable().optional(),
   // Plan integral, etapa 2: a delivery says who carries it and where it goes.
@@ -51,7 +51,9 @@ export const carrierSchema = z.object({
   // Where the carrier shows a shipment: {code} is replaced by the tracking code.
   tracking_url_template: z.preprocess(
     (value) => (value === '' ? null : value),
-    z.string().trim().url().max(500).refine((value) => value.includes('{code}'), {
+    z.string().trim().url().max(500).refine((value) => /^https?:\/\//i.test(value), {
+      message: 'La dirección de seguimiento tiene que empezar con https://',
+    }).refine((value) => value.includes('{code}'), {
       message: 'La dirección de seguimiento tiene que incluir {code}',
     }).nullable().optional()
   ),
@@ -62,7 +64,7 @@ export const carrierSchema = z.object({
 
 export const shipmentFiltersSchema = z.object({
   status: z.enum(['open', 'overdue', 'dispatched', 'in_transit', 'at_branch', 'out_for_delivery', 'delivery_failed',
-    'delayed', 'returned_to_sender', 'lost', 'delivered']).optional(),
+    'delayed', 'returned_to_sender', 'lost', 'delivered', 'cancelled']).optional(),
   carrier_id: optionalUuidSchema,
   order_id: optionalUuidSchema,
   direction: z.enum(['outbound', 'inbound']).optional(),
@@ -76,7 +78,10 @@ export const shipmentEventSchema = z.object({
   description: z.string().trim().max(500).nullable().optional(),
   location: z.string().trim().max(200).nullable().optional(),
   occurred_at: z.string().datetime().nullable().optional(),
-  estimated_delivery: z.string().nullable().optional(),
+  estimated_delivery: z.string().refine((value) => !Number.isNaN(Date.parse(value)), { message: 'Fecha no válida' }).nullable().optional(),
+}).refine((data) => !['delivery_failed', 'returned_to_sender', 'lost'].includes(data.status) || Boolean(data.description), {
+  path: ['description'],
+  message: 'Contá qué pasó con el envío.',
 });
 
 export const orderDeliverSchema = z.object({
@@ -709,6 +714,20 @@ export const clientReturnsFiltersSchema = z.object({
 // Rejecting or annulling a return says why.
 export const clientReturnDecisionSchema = z.object({
   reason: z.string().trim().min(3).max(500),
+});
+
+// Money handed back for an approved return: cash from an open shift, or a bank transfer.
+// Without an amount, everything that is left of the return.
+export const clientReturnRefundSchema = z.object({
+  method: z.enum(['cash', 'transfer']),
+  amount: z.coerce.number().positive().multipleOf(0.01).optional(),
+  cash_register_id: optionalUuidSchema,
+  reference: z.string().trim().max(100).nullable().optional(),
+  notes: z.string().trim().max(500).nullable().optional(),
+  idempotency_key: z.string().trim().min(8).max(64).optional(),
+}).refine((data) => data.method !== 'transfer' || Boolean(data.reference), {
+  path: ['reference'],
+  message: 'Indicá el número o la referencia de la transferencia.',
 });
 
 export const clientReturnCreateSchema = z.object({

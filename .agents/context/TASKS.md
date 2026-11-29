@@ -16,13 +16,19 @@ Objetivos del usuario: devoluciones trazadas (no hace falta seguir cada unidad v
 **Plan, hallazgos con evidencia y decisiones: [PLAN_INTEGRAL_2026-11-29](../../docs/execution/PLAN_INTEGRAL_2026-11-29.md).** Leelo antes de seguir.
 
 - Etapas: 0 poner a salvo, 1 base de operación, 2 envíos, 3 devoluciones, 4 contabilidad de uso diario, 5 salida a producción, 6 mantenimiento continuo.
-- **Avance 2026-11-29** (detalle en la sección "Avance" del plan y en ADR-030):
-  - Nada queda sin commitear. Ramas subidas y apiladas: PR #13, PR #14 (etapa 0), PR #15 (trabajo del 17/11 con la migración 071) y `feat/envios-y-devoluciones`, que reúne las tres.
-  - Hecho: etapa 0 (salvo 0.3 y el merge), envíos (migración 072, servicio, pantalla "Envíos"), devoluciones (migración 073, permiso `returns.approve`, rechazar y anular, motivo y condición por producto), rol contable y exportaciones.
-  - Migraciones 071 a 073 solo en QA; las bases locales siguen en la 069.
-  - Evidencia: validate 0 (1078 + 122); coverage 96,37/90,28/94,41; `qa:integration` 162/162; RBAC OK; E2E 6/6; simulación 175/175 después de las pruebas de integración.
-- Próxima acción: revisiones independientes (integridad, seguridad, UX, auditoría) sobre envíos y devoluciones; después 2.5 (Tiendanube en el mismo modelo), 3.5 (reintegro con pantalla y cambio) y 1.5 (control diario).
-- Esperando al usuario: merge de los PR; aplicar 071 a 073 en las bases locales para probar en el navegador; hosting (1.1); transportistas (2.8); mover las credenciales de producción (0.3).
+- **Avance 2026-11-29** (detalle en la sección "Avance" del plan, ADR-030 y ADR-031):
+  - PR #13 y PR #16 mergeados en `main` (`1fdf711`) con autorización del usuario; los #14 y #15 quedaron incluidos y cerrados.
+  - Migraciones 071 a 073 aplicadas en QA y en las bases locales (autorizado). 074 y 075: solo en QA.
+  - Revisiones independientes hechas: AUD-019 en `AUDIT.md`. Lo técnico está corregido en la rama `feat/reintegros-y-envios-tiendanube`.
+  - En esa rama: reintegro al cliente (3.5, migración 074, pantalla "Reintegrar"), envío atado al pedido por todos los caminos (migración 075), reglas nuevas de devolución, arreglos de UX en Envíos y Devoluciones, exportaciones con coma decimal.
+  - Evidencia: validate 0 (1084 + 123); coverage 95,82/90,34/93,68; `qa:integration` 177/177; RBAC OK (3 casos nuevos); E2E 6/6; simulación 175/175.
+  - Sin probar en el navegador: el reintegro y los cambios de AUD-019 (las bases locales no tienen la 074 ni la 075).
+- Próxima acción: 2.5 (transportista, código y novedades de Tiendanube), tablero de envíos (fecha, búsqueda, paginación, enlace desde el pedido), 3.5 cambio por otro producto, 1.5 control diario.
+- Esperando al usuario:
+  - merge del PR de `feat/reintegros-y-envios-tiendanube` y aplicar 074 y 075 en las bases locales;
+  - las cuatro decisiones de AUD-019 (envío extraviado, gerente que aprueba su propia devolución, separación de funciones del rol contable, devoluciones pendientes con destinos viejos);
+  - confirmar con quien lleva la contabilidad el asiento del reintegro (ADR-031);
+  - hosting (1.1), transportistas (2.8) y mover las credenciales de producción (0.3).
 ## Objetivo
 
 Endurecer la app (seguridad, confiabilidad, mantenibilidad, UX) con la capa Claude

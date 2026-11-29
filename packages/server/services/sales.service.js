@@ -13,6 +13,7 @@ import inventoryValuation, { isValuedLocation } from '../domains/inventory/Inven
 import { grossLineAmounts, lineAmounts } from '../utils/vatMath.js';
 import { businessError } from '../utils/businessError.js';
 import { CLIENT_TAX_CONDITIONS } from '@wsm/common';
+import shipmentService from '../domains/shipping/ShipmentService.js';
 
 // ADR-022: days an invoice ARCA never authorized can still be reissued (ARCA's window for goods).
 export const REISSUE_MAX_DAYS = 5;
@@ -312,7 +313,7 @@ class SalesService extends BaseService {
 
         if (externalStatus === 'cancelled') {
             if (!['pending', 'picking', 'packed', 'dispatched'].includes(current)) return order;
-            return this.transitionOrderStatus(orderId, 'cancelled', userId);
+            return this.transitionOrderStatus(orderId, 'cancelled', userId, { external: true });
         }
 
         const steps = [];
@@ -327,13 +328,14 @@ class SalesService extends BaseService {
 
         let updated = order;
         for (const step of steps) {
-            updated = await this.transitionOrderStatus(orderId, step, userId, { assumeFullyPicked: step === 'packed' });
+            updated = await this.transitionOrderStatus(orderId, step, userId, { assumeFullyPicked: step === 'packed', external: true });
             current = step;
         }
         return updated;
     }
 
-    async transitionOrderStatus(orderId, requestedStatus, userId, { assumeFullyPicked = false } = {}) {
+    // external: the change was reported by a sales channel (Tiendanube), not typed at the shop.
+    async transitionOrderStatus(orderId, requestedStatus, userId, { assumeFullyPicked = false, external = false } = {}) {
         const connection = await pool.getConnection();
         try {
             await connection.beginTransaction();
@@ -367,8 +369,29 @@ class SalesService extends BaseService {
                 );
             }
 
+            if (nextStatus === 'dispatched' && !external && order.shipping_method === 'delivery') {
+                // AUD-019: a delivery leaves with its carrier and destination (plan integral 2.3).
+                throw businessError(409, {
+                    error: 'dispatch_requires_shipment',
+                    message: 'Este pedido va con envío: despachalo con el botón "Despachar" para indicar transportista y destino.',
+                });
+            }
+
             let cancellationCreditAmount = 0;
             if (nextStatus === 'cancelled') {
+                // AUD-019: annulling gives the stock back. Goods a customer is returning, or that a
+                // carrier lost, would come back twice or without existing.
+                const [openReturns] = await connection.query(
+                    "SELECT id FROM client_returns WHERE order_id = ? AND deleted_at IS NULL AND status NOT IN ('rejected', 'cancelled') LIMIT 1",
+                    [orderId]
+                );
+                if (openReturns.length > 0) {
+                    throw businessError(409, {
+                        error: 'order_has_returns',
+                        message: 'El pedido tiene una devolución cargada: no se puede anular. Rechazá o anulá la devolución primero.',
+                    });
+                }
+                await shipmentService.assertOrderCancellable(connection, order);
                 if (order.invoice_id) {
                     const err = new Error('El pedido ya está facturado. Debe anularse mediante una nota de crédito para conservar la trazabilidad fiscal.');
                     err.statusCode = 409;
@@ -573,6 +596,8 @@ class SalesService extends BaseService {
                     [nextStatus, orderId]
                 );
             }
+            // AUD-019: the shipment follows the order on every path, not only dispatch and deliver.
+            await shipmentService.syncWithOrderStatus(connection, { order, nextStatus, userId, source: external ? 'channel' : 'system' });
             const [updated] = await connection.query(
                 'SELECT * FROM orders WHERE id = ? AND deleted_at IS NULL',
                 [orderId]
