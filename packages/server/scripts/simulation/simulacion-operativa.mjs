@@ -411,7 +411,7 @@ async function main() {
     await step('12. Devolución de cliente: 1 pelota vendible + 1 dañada', async () => {
         const ret = await call('POST', '/api/client-returns', {
             client_id: ctx.client2.id, order_id: ctx.posOrderId, reason: 'Cambio de opinión / falla',
-            items: [{ product_id: ctx.p2.id, quantity: 1, condition_status: 'sellable' }, { product_id: ctx.p2.id, quantity: 1, condition_status: 'damaged' }],
+            items: [{ product_id: ctx.p2.id, quantity: 1, condition_status: 'sellable' }, { product_id: ctx.p2.id, quantity: 1, condition_status: 'loss' }],
         });
         ctx.cliRet = ret;
         await call('POST', `/api/client-returns/${ret.id}/approve`, {});

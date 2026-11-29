@@ -1,4 +1,5 @@
 import { warrantiesService, returnsService, creditNotesService } from '../services/warranties.service.js';
+import { hasPermission, PERMISSIONS } from '@wsm/common';
 import catchAsync from '../utils/catchAsync.js';
 import crypto from 'crypto';
 import auditService from '../services/audit.service.js';
@@ -36,8 +37,21 @@ export const getReturnsAnalytics = catchAsync(async (req, res) => {
 
 export const createReturn = catchAsync(async (req, res) => {
     // Service handles transaction
-    const result = await returnsService.createReturn(req.body);
+    const result = await returnsService.createReturn(req.body, {
+        userId: req.user?.id || null,
+        ipAddress: getRequestIp(req),
+        // A return without its sale cannot be checked against what was sold.
+        canReturnWithoutSale: hasPermission(req.user?.role, PERMISSIONS.RETURNS_APPROVE),
+    });
     res.json(result);
+});
+
+export const rejectReturn = catchAsync(async (req, res) => {
+    res.json(await returnsService.closeReturn(req.params.id, 'rejected', req.body.reason, req.user?.id || null, getRequestIp(req)));
+});
+
+export const cancelReturn = catchAsync(async (req, res) => {
+    res.json(await returnsService.closeReturn(req.params.id, 'cancelled', req.body.reason, req.user?.id || null, getRequestIp(req)));
 });
 
 export const approveReturn = catchAsync(async (req, res) => {

@@ -304,6 +304,22 @@ async function run() {
             body: { supplier_invoice_id: '11111111-1111-4111-8111-111111111111', credit_note_number: '0001-RBAC', issue_date: '2026-10-22', net_amount: 10, vat_amount: 2.1, vat_rate: 21 }
         },
         {
+            // Plan integral 3.4: approving issues the credit note and moves stock.
+            name: 'cashier cannot approve a client return',
+            method: 'POST',
+            endpoint: '/api/client-returns/11111111-1111-4111-8111-111111111111/approve',
+            token: cashier,
+            expected: 403
+        },
+        {
+            name: 'cashier cannot take a return without its sale',
+            method: 'POST',
+            endpoint: '/api/client-returns',
+            token: cashier,
+            expected: 403,
+            body: { customer_name: 'Consumidor final', reason: 'Sin comprobante' }
+        },
+        {
             name: 'manager can list POS exceptions',
             method: 'GET',
             endpoint: '/api/pos/exceptions',

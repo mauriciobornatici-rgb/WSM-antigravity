@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
+import { convertToCSV, downloadCSV } from "@/lib/exportUtils"
+import { todayInArgentina } from "@/lib/argentinaDate"
 import { useSearchParams } from "react-router-dom"
 import { useQueryClient } from "@tanstack/react-query"
 import { queryKeys } from "@/lib/queryKeys"
@@ -183,70 +185,33 @@ export default function InvoicesPage() {
             return
         }
 
-        // Define CSV headers
-        const headers = [
-            "Fecha",
-            "Tipo",
-            "Punto de Venta",
-            "Nro Comprobante",
-            "CUIT/DNI Receptor",
-            "Razón Social / Nombre",
-            "Neto Gravado",
-            "IVA Liquidado",
-            "Total",
-            "CAE",
-        ]
-
-        // Map visibleInvoices to rows
-        const rows = visibleInvoices.map((inv) => {
-            const dateStr = inv.issue_date ? new Date(inv.issue_date).toLocaleDateString("es-AR") : ""
-            const typeStr = inv.invoice_type || ""
-            const posStr = String(inv.point_of_sale || 1).padStart(4, "0")
-            const numStr = inv.invoice_number ? String(inv.invoice_number).padStart(8, "0") : ""
-            const clientCuit = inv.client_tax_id || ""
-            const clientName = inv.client_name || ""
-            const netVal = Number(inv.net_amount || 0).toFixed(2)
-            const ivaVal = Number(inv.vat_amount || 0).toFixed(2)
-            const totalVal = Number(inv.total_amount || 0).toFixed(2)
-            const caeVal = inv.cae || ""
-
-            return [
-                dateStr,
-                typeStr,
-                posStr,
-                numStr,
-                clientCuit,
-                clientName,
-                netVal,
-                ivaVal,
-                totalVal,
-                caeVal,
-            ]
-        })
-
-        // Combine headers and rows
-        const csvContent = [
-            headers.join(";"),
-            ...rows.map((row) => row.map((val) => {
-                const str = String(val)
-                if (str.includes(";") || str.includes('"')) {
-                    return `"${str.replace(/"/g, '""')}"`
-                }
-                return str
-            }).join(";")),
-        ].join("\n")
-
-        // Prepend UTF-8 Byte Order Mark (\uFEFF) for Excel
-        const blob = new Blob(["\uFEFF" + csvContent], { type: "text/csv;charset=utf-8;" })
-        const url = URL.createObjectURL(blob)
-        const link = document.createElement("a")
-        link.setAttribute("href", url)
-        link.setAttribute("download", `Libro_IVA_Ventas_${new Date().toISOString().substring(0, 10)}.csv`)
-        link.style.visibility = "hidden"
-        document.body.appendChild(link)
-        link.click()
-        document.body.removeChild(link)
-        
+        // Every text cell is quoted and neutralized against Excel formulas (exportUtils).
+        const money = (value: unknown) => Math.round(Number(value || 0) * 100) / 100
+        const rows = visibleInvoices.map((inv) => ({
+            date: inv.issue_date ? new Date(inv.issue_date).toLocaleDateString("es-AR") : "",
+            type: inv.invoice_type || "",
+            pos: String(inv.point_of_sale || 1).padStart(4, "0"),
+            number: inv.invoice_number ? String(inv.invoice_number).padStart(8, "0") : "",
+            tax_id: inv.client_tax_id || "",
+            name: inv.client_name || "",
+            net: money(inv.net_amount),
+            vat: money(inv.vat_amount),
+            total: money(inv.total_amount),
+            cae: inv.cae || "",
+        }))
+        const csvContent = convertToCSV(rows, [
+            { key: "date", label: "Fecha" },
+            { key: "type", label: "Tipo" },
+            { key: "pos", label: "Punto de venta" },
+            { key: "number", label: "Nro. de comprobante" },
+            { key: "tax_id", label: "CUIT/DNI del receptor" },
+            { key: "name", label: "Razón social / Nombre" },
+            { key: "net", label: "Neto gravado" },
+            { key: "vat", label: "IVA liquidado" },
+            { key: "total", label: "Total" },
+            { key: "cae", label: "CAE" },
+        ], { separator: ";" })
+        downloadCSV(`Libro_IVA_Ventas_${todayInArgentina()}.csv`, csvContent)
         toast.success("Libro IVA exportado exitosamente")
     }
 

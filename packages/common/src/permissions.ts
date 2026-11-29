@@ -1,4 +1,4 @@
-export const USER_ROLES = ['admin', 'manager', 'cashier', 'warehouse'] as const;
+export const USER_ROLES = ['admin', 'manager', 'accountant', 'cashier', 'warehouse'] as const;
 export type UserRole = (typeof USER_ROLES)[number];
 
 export const PERMISSIONS = {
@@ -25,6 +25,9 @@ export const PERMISSIONS = {
   SUPPLIER_PAYMENTS_MANAGE: 'supplier_payments.manage',
   QUALITY_MANAGE: 'quality.manage',
   WARRANTIES_MANAGE: 'warranties.manage',
+  // Approve, reject or annul a client return (it issues the credit note and moves stock), and
+  // take one back without its sale. Registering a return stays with WARRANTIES_MANAGE.
+  RETURNS_APPROVE: 'returns.approve',
   CASH_MANAGE: 'cash.manage',
   COLLECTIONS_MANAGE: 'collections.manage',
   ACCOUNTING_MANAGE: 'accounting.manage',
@@ -64,11 +67,32 @@ export const ROLE_PERMISSIONS: Readonly<Record<UserRole, readonly Permission[]>>
     PERMISSIONS.SUPPLIER_PAYMENTS_MANAGE,
     PERMISSIONS.TREASURY_READ,
     PERMISSIONS.QUALITY_MANAGE,
+    PERMISSIONS.RETURNS_APPROVE,
     PERMISSIONS.WARRANTIES_MANAGE,
     PERMISSIONS.COLLECTIONS_MANAGE,
     PERMISSIONS.TRACEABILITY_READ,
     PERMISSIONS.ONLINE_STORE_READ,
     PERMISSIONS.ONLINE_STORE_MANAGE,
+  ],
+  // Keeps the books (plan integral, 4.1): accounting, treasury, collections, purchase invoices and
+  // supplier payments. No users, settings, integrations, stock adjustments or price changes.
+  accountant: [
+    PERMISSIONS.DASHBOARD_READ,
+    PERMISSIONS.PRODUCTS_READ,
+    PERMISSIONS.ORDERS_READ,
+    PERMISSIONS.INVOICES_MANAGE,
+    PERMISSIONS.CLIENTS_MANAGE,
+    PERMISSIONS.SUPPLIERS_MANAGE,
+    PERMISSIONS.PROCUREMENT_READ,
+    PERMISSIONS.PROCUREMENT_MANAGE,
+    PERMISSIONS.SUPPLIER_PAYMENTS_MANAGE,
+    PERMISSIONS.WARRANTIES_MANAGE,
+    PERMISSIONS.CASH_MANAGE,
+    PERMISSIONS.COLLECTIONS_MANAGE,
+    PERMISSIONS.ACCOUNTING_MANAGE,
+    PERMISSIONS.TREASURY_READ,
+    PERMISSIONS.TRACEABILITY_READ,
+    PERMISSIONS.ONLINE_STORE_READ,
   ],
   cashier: [
     PERMISSIONS.DASHBOARD_READ,

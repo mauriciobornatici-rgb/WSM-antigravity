@@ -6,6 +6,8 @@ import { PERMISSIONS } from '@wsm/common';
 
 const router = express.Router();
 const warrantyRoles = authorizePermission(PERMISSIONS.WARRANTIES_MANAGE);
+// Approving issues the credit note and moves stock: not the same person who registers (plan integral, 3.4).
+const returnApprovalRoles = authorizePermission(PERMISSIONS.RETURNS_APPROVE);
 const creditNoteWriteRoles = authorizePermission(PERMISSIONS.INVOICES_MANAGE);
 
 // Warranties
@@ -17,7 +19,9 @@ router.put('/warranties/:id/status', warrantyRoles, validate(schemas.warrantySta
 router.get('/client-returns/analytics', warrantyRoles, controller.getReturnsAnalytics);
 router.get('/client-returns', warrantyRoles, validate(schemas.clientReturnsFilters), controller.getReturns);
 router.post('/client-returns', warrantyRoles, validate(schemas.clientReturnCreate), controller.createReturn);
-router.post('/client-returns/:id/approve', warrantyRoles, validate(schemas.idParam), controller.approveReturn);
+router.post('/client-returns/:id/approve', returnApprovalRoles, validate(schemas.idParam), controller.approveReturn);
+router.post('/client-returns/:id/reject', returnApprovalRoles, validate(schemas.clientReturnDecision), controller.rejectReturn);
+router.post('/client-returns/:id/cancel', returnApprovalRoles, validate(schemas.clientReturnDecision), controller.cancelReturn);
 
 // Credit Notes
 router.get('/credit-notes', warrantyRoles, validate(schemas.creditNotesFilters), controller.getCreditNotes);

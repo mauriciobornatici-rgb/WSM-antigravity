@@ -130,6 +130,7 @@ export function UserForm({ open, onOpenChange, onSubmit, initialData, isLoading 
                                 <SelectContent>
                                     <SelectItem value="admin">Administrador</SelectItem>
                                     <SelectItem value="manager">Gerencia</SelectItem>
+                                    <SelectItem value="accountant">Administración contable</SelectItem>
                                     <SelectItem value="cashier">Cajero</SelectItem>
                                     <SelectItem value="warehouse">Depósito</SelectItem>
                                 </SelectContent>

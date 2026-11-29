@@ -650,6 +650,11 @@ export const clientReturnsFiltersSchema = z.object({
   status: z.enum(['pending', 'approved', 'rejected', 'cancelled']).optional(),
 });
 
+// Rejecting or annulling a return says why.
+export const clientReturnDecisionSchema = z.object({
+  reason: z.string().trim().min(3).max(500),
+});
+
 export const clientReturnCreateSchema = z.object({
   client_id: optionalUuidSchema,
   customer_name: z.string().nullable().optional(),
@@ -659,10 +664,9 @@ export const clientReturnCreateSchema = z.object({
     z.object({
       product_id: uuidSchema,
       quantity: z.coerce.number().int().min(1),
-      condition_status: z.enum([
-        'sellable', 'damaged', 'used', 'open_box', 'other',
-        'loss', 'supplier_rma', 'rejected'
-      ]).optional(),
+      // Where the unit goes: back to stock, to the supplier, written off, or not taken back.
+      // (Other values used to be accepted and silently booked as a loss.)
+      condition_status: z.enum(['sellable', 'loss', 'supplier_rma', 'rejected']).optional(),
       unit_price: z.coerce.number().min(0).optional(),
     })
   ).min(1).optional(),
