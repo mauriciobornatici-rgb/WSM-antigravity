@@ -11,16 +11,16 @@ Revisión de lo mergeado en el PR #21 (`af95a12..dfb2be7`) y de la rama `feat/ap
 - Importe inicial redondeado a centavos una sola vez y con máximo en el esquema.
 - El reclamo al transportista se abre solo si el envío tenía transportista.
 
-**Pendiente de decisión del usuario (lo importante)**
-1. **Efectivo que entra o sale de la caja entre un turno y el siguiente (alto).** No hay forma de registrarlo: los traspasos exigen un turno abierto. Si a la noche se retira la plata y a la mañana se abre con el cambio, la apertura asienta un faltante falso y Caja 2 no recibe el ingreso. Y al revés con el cambio de la mañana. Hace falta decidir cómo se registran el retiro después del cierre y el cambio de la mañana.
-2. **Cobros en efectivo que no pasan por el turno (alto, ya existía).** Cobrar una factura o una cuenta corriente en efectivo desde Clientes o Cobranzas debita Caja en la contabilidad pero no deja línea en el turno. Si esa plata va a la caja, el arqueo la asienta otra vez como sobrante.
-3. **El tope se esquiva con un egreso o ingreso de caja suelto** (medio): con el mismo permiso y sin tope.
-4. **El tope es por cada apertura o cierre, no acumulado** (medio).
-5. **El gerente no puede abrir ni cerrar cajas** (medio): no tiene el permiso de caja. Los mensajes dicen "un gerente" pero hoy solo aprueban el administrador y quien lleva la contabilidad.
-6. **El fondo de la primera apertura de una caja nueva** no entra a la contabilidad (medio).
-7. **Venta sin conexión sincronizada después del cierre** (medio): deja un sobrante en un turno y un faltante en el siguiente.
-8. Motivo obligatorio cuando un supervisor abre o cierra con una diferencia sobre el tope.
-9. Reclamo: tope del importe recuperado y cruce con el ingreso real.
+**Decisiones del usuario (2026-11-29, ADR-037)**
+1. Efectivo que se mueve con la caja cerrada: se declara al abrir como traspaso con Caja 2. Implementado.
+2. Cobros en efectivo dentro del turno: aprobado. Ver el avance en `TASKS.md`.
+3. Tope esquivable con un egreso suelto y tope no acumulado: resuelto según buenas prácticas (acumulado por día, egresos sueltos con tope, motivo escrito).
+4. El gerente opera la caja y aprueba diferencias. Implementado.
+5. Fondo de una caja nueva: arranca en cero y el primer fondo viene de Caja 2. Implementado ("puede ser").
+
+**Sin decidir**
+- Venta sin conexión sincronizada después del cierre: deja un sobrante en un turno y un faltante en el siguiente.
+- Reclamo al transportista: tope del importe recuperado y cruce con el ingreso real.
 
 **Pendiente técnico anotado**
 - El último cierre y el tope vigente se eligen por fecha con precisión de segundo: dos turnos en el mismo segundo no se distinguen (solo pasa en pruebas).

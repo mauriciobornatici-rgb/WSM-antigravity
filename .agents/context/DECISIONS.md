@@ -80,11 +80,24 @@ Este registro documenta las decisiones estructurales y de arquitectura que condi
 - **DB remota:** en desarrollo el servidor rechaza un `DB_HOST` no local salvo `ALLOW_REMOTE_DB=true`.
 - **Migraciones nuevas:** permitidas, probadas únicamente en `wsm_qa` (127.0.0.1:33308); las históricas no se editan.
 
+### ADR-037 — Decisiones del usuario sobre AUD-021: la caja entre turnos y el tope (usuario, 2026-11-29)
+- **Plata que se mueve con la caja cerrada ("ok"):** al abrir se declara lo retirado a Caja 2 después del cierre y el cambio traído desde Caja 2. Se asienta como traspaso (Caja ↔ Caja 2) y queda fuera de la diferencia. Lo declara quien puede aprobar diferencias, no el cajero: Caja 2 no se cuenta, y quien lo declara le pasa a Caja 2 lo que falte.
+- **Cobros en efectivo dentro del turno ("ok"):** todo cobro en efectivo exige una caja abierta y deja su línea en el turno. Estado: ver el avance en `TASKS.md`.
+- **El gerente opera la caja ("si"):** el rol gerente recibe `cash.manage`. Abre, cierra y acepta diferencias sobre el tope.
+- **El tope según las buenas prácticas ("lo que se acostumbre en las buenas y mejores prácticas de la administración"):** elección del coordinador con ese mandato.
+  - Tolerancia por conteo y **acumulada por caja y por día**: lo que ya faltó o sobró hoy suma, así un faltante no se reparte en varios turnos.
+  - Lo que aceptó un supervisor (una diferencia sobre el tope) no suma al acumulado del cajero.
+  - **Doble control:** por encima del tope decide una segunda persona con más autoridad.
+  - **Motivo escrito:** quien acepta una diferencia sobre el tope tiene que dejar en las notas a qué se debe.
+  - **Egresos e ingresos sueltos de caja** por encima del tope los carga un supervisor: si no, el tope del conteo se esquiva con un egreso.
+- **Fondo de una caja nueva ("puede ser"):** una caja sin cierres anteriores arranca en cero. Su primer fondo se declara como cambio traído desde Caja 2. Sin declararlo, queda como sobrante y pide confirmación. Decisión blanda del usuario: fácil de cambiar.
+- No cubierto: una venta sin conexión que se sincroniza después del cierre deja un sobrante en un turno y un faltante en el siguiente.
+
 ### ADR-036 — El tope de la diferencia de caja se fija al abrir el turno (usuario, 2026-11-29)
 - **Decisión del usuario:** "el tope debe ingresarse cuando se realiza la apertura, como se fija por política, puede ir cambiando con el tiempo. Por lo tanto se fija en la apertura". Reemplaza el tope fijo de $ 5.000 de ADR-035.
 - Cada turno guarda el tope con el que se abrió (`cash_shifts.difference_limit`, migración 079) y ese tope vale para su apertura y su cierre.
 - Al abrir, el campo viene con el tope vigente: el del último turno abierto con tope. Antes del primero, el valor de `company_settings` o $ 5.000.
-- **Interpretación del coordinador, a confirmar:** cambiar el tope respecto del vigente lo hace quien puede aprobar diferencias (administrador o quien lleva la contabilidad; el gerente hoy no puede operar la caja, ver AUD-021). Un cajero abre con el vigente. Si el tope lo pudiera fijar el cajero, no controlaría nada.
+- **Interpretación del coordinador, a confirmar:** cambiar el tope respecto del vigente lo hace quien puede aprobar diferencias (administrador, gerente o quien lleva la contabilidad). Un cajero abre con el vigente. Si el tope lo pudiera fijar el cajero, no controlaría nada.
 - **Apertura a ciegas (AUD-021):** la pantalla no muestra lo que contó el último cierre. Si lo contado difiere, el sistema muestra los dos importes y pide confirmar antes de asentar la diferencia.
 
 ### ADR-035 — Decisiones del usuario sobre AUD-020: caja y envío extraviado (usuario, 2026-11-29)

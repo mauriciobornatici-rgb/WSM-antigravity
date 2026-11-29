@@ -324,6 +324,9 @@ export type ShiftOpenInput = {
     difference_limit?: number;
     /** Se vio la diferencia con el último cierre y se confirma la apertura. */
     confirm_difference?: boolean;
+    /** ADR-037: efectivo que se movió con la caja cerrada (lo declara un supervisor). */
+    withdrawn_to_treasury?: number;
+    float_from_treasury?: number;
     opened_by?: string;
 };
 

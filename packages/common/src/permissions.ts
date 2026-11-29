@@ -69,6 +69,8 @@ export const ROLE_PERMISSIONS: Readonly<Record<UserRole, readonly Permission[]>>
     PERMISSIONS.QUALITY_MANAGE,
     PERMISSIONS.RETURNS_APPROVE,
     PERMISSIONS.WARRANTIES_MANAGE,
+    // ADR-037: the manager opens and closes registers and accepts differences above the limit.
+    PERMISSIONS.CASH_MANAGE,
     PERMISSIONS.COLLECTIONS_MANAGE,
     PERMISSIONS.TRACEABILITY_READ,
     PERMISSIONS.ONLINE_STORE_READ,

@@ -20,10 +20,11 @@ Objetivos del usuario: devoluciones trazadas (no hace falta seguir cada unidad v
   - En `main` (`dfb2be7`): PR #13 y #16 a #21, con el CI en verde.
   - Migraciones: 071 a 078 en QA y en las dos bases locales; 079 solo en QA.
   - Rama `feat/apertura-de-caja-y-pruebas`: tope de la diferencia de caja fijado al abrir cada turno (ADR-036, migración 079), apertura a ciegas con confirmación de la diferencia (AUD-021) y pruebas de cliente del control diario y del reintegro.
-  - **AUD-021 dejó dos hallazgos altos sin resolver, que dependen de decisiones del usuario:** el efectivo que se mueve entre un turno y el siguiente no se puede registrar, y los cobros en efectivo desde Clientes o Cobranzas no pasan por el turno. Mientras tanto, la diferencia asentada al abrir puede ser falsa.
+  - El usuario respondió AUD-021 (ADR-037). Hecho en esta rama: traspasos con Caja 2 declarados al abrir, tope acumulado por día, tope a egresos sueltos, motivo escrito, gerente con permiso de caja, caja nueva desde cero.
+  - **Falta de ADR-037: que todo cobro en efectivo pase por el turno** (Clientes, Cobranzas, factura con pagos, retiro de pedido). Hasta entonces, un cobro en efectivo fuera del POS aparece como sobrante en el arqueo.
   - Probado en el navegador: reintegro por transferencia, pantalla "Control diario", abrir y cerrar caja con diferencia. Sin probar: la baja del envío extraviado, el reclamo al transportista y la apertura a ciegas con el tope.
-- Próxima acción: resolver con el usuario los puntos 1 y 2 de AUD-021; después 2.5 (Tiendanube en envíos) y 3.5 (cambio por otro producto).
-- Esperando al usuario: merge del PR de esta rama; decisiones de AUD-021; lo "sin decidir" de AUD-020; hosting (1.1); transportistas (2.8); mover las credenciales de producción (0.3).
+- Próxima acción: implementar los cobros en efectivo dentro del turno (ADR-037, punto 2); después 2.5 (Tiendanube en envíos) y 3.5 (cambio por otro producto).
+- Esperando al usuario: merge del PR #22; lo "sin decidir" de AUD-020 y AUD-021; hosting (1.1); transportistas (2.8); mover las credenciales de producción (0.3).
 - Regla de trabajo: mirar el resultado de `gh pr checks` antes de mergear, nunca en el mismo comando.
 
 ## Objetivo

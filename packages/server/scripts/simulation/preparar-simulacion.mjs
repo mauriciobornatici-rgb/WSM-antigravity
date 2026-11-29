@@ -169,13 +169,17 @@ async function loadMovements({ db, bySku, clients }) {
     const money = (value) => Math.round(value * 100) / 100;
     const items = (lines) => lines.map(({ sku, quantity }) => ({ product_id: bySku[sku].id, quantity }));
 
-    // El cajero abre la caja y vende.
-    await call('POST', '/api/login', { email: 'cajero@simulacion.test', password: SIM_PASSWORD });
+    // ADR-037: una caja nueva arranca en cero. El administrador carga el saldo inicial de Caja 2
+    // y abre la caja declarando el cambio que trae de ahí (queda como traspaso, no como sobrante).
+    // Después vende el cajero.
+    await call('POST', '/api/login', ADMIN);
     const registers = await call('GET', '/api/cash-registers');
     const register = (Array.isArray(registers) ? registers : registers?.data || [])[0];
-    const opened = await call('POST', `/api/cash-registers/${register.id}/open`, { opening_balance: 50000 });
+    await call('POST', '/api/treasury/transfers', { idempotency_key: crypto.randomUUID(), from: 'initial', to: 'treasury', amount: 50000, notes: 'Saldo inicial de la simulación' });
+    const opened = await call('POST', `/api/cash-registers/${register.id}/open`, { opening_balance: 50000, float_from_treasury: 50000 });
     const shiftId = (opened.shift || opened).id;
-    console.log(`  caja: ${register.name} abierta por el cajero con $ 50.000 de fondo`);
+    console.log(`  caja: ${register.name} abierta por el administrador con $ 50.000 de cambio traído de Caja 2`);
+    await call('POST', '/api/login', { email: 'cajero@simulacion.test', password: SIM_PASSWORD });
 
     const sales = [
         { label: 'Juan Pérez, factura B en efectivo', client: client('Juan Pérez'), lines: [{ sku: 'REM-DRY-M', quantity: 1 }, { sku: 'MED-X3', quantity: 2 }], method: 'cash', invoice: 'B' },

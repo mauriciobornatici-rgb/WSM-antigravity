@@ -239,6 +239,41 @@ export default function CashManagementPage() {
                             </div>
                         </div>
                     </div>
+                    {/* ADR-037: la plata que se movió con la caja cerrada se declara al abrir, no queda como faltante. */}
+                    {canSetDifferenceLimit ? (
+                        <fieldset className="space-y-3 rounded-md border p-3">
+                            <legend className="px-1 text-sm font-medium">Movimientos con Caja 2 hechos con la caja cerrada</legend>
+                            <div className="grid gap-3 sm:grid-cols-2">
+                                <div className="space-y-1">
+                                    <Label htmlFor="withdrawn_to_treasury">Retirado a Caja 2 después del cierre</Label>
+                                    <Input
+                                        id="withdrawn_to_treasury"
+                                        type="number"
+                                        min="0"
+                                        step="0.01"
+                                        className="h-11 font-mono bg-background border-input text-foreground"
+                                        value={openShiftData.withdrawn_to_treasury ?? 0}
+                                        onChange={(e) => { setOpenShiftData({ ...openShiftData, withdrawn_to_treasury: Number(e.target.value) }); setOpeningWarning(""); }}
+                                    />
+                                </div>
+                                <div className="space-y-1">
+                                    <Label htmlFor="float_from_treasury">Cambio traído desde Caja 2</Label>
+                                    <Input
+                                        id="float_from_treasury"
+                                        type="number"
+                                        min="0"
+                                        step="0.01"
+                                        className="h-11 font-mono bg-background border-input text-foreground"
+                                        value={openShiftData.float_from_treasury ?? 0}
+                                        onChange={(e) => { setOpenShiftData({ ...openShiftData, float_from_treasury: Number(e.target.value) }); setOpeningWarning(""); }}
+                                    />
+                                </div>
+                            </div>
+                            <p className="text-sm text-muted-foreground">
+                                Si después del último cierre se llevó plata a Caja 2, o se trajo cambio desde ahí, cargalo acá: queda como traspaso y no como faltante o sobrante. Dejalo en cero si no hubo.
+                            </p>
+                        </fieldset>
+                    ) : null}
                     {/* ADR-036: el tope de diferencia se fija al abrir y vale para este turno. */}
                     <div className="space-y-2 pb-4">
                         <Label htmlFor="difference_limit">Tope de diferencia de caja</Label>

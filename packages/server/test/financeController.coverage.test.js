@@ -218,6 +218,8 @@ test('openShift defaults the opening balance to 0 and the actor to null without 
 test('openShift rolls back, releases, and rethrows when the audit write fails', async (t) => {
     const tracked = createTracked((statement) => {
         if (statement.startsWith('SELECT * FROM cash_registers')) return [[{ id: 'r1', status: 'closed' }]];
+        // The close before counted the same 5: no difference to post.
+        if (statement.startsWith('SELECT actual_balance FROM cash_shifts')) return [[{ actual_balance: 5 }]];
         return [{ affectedRows: 1 }];
     });
     installPool(t, { tracked });
@@ -261,7 +263,7 @@ test('closeShift treats a missing actual balance as 0 and records null notes and
 
 test('addShiftPayment inserts a payment with defaults, refreshes the balance, audits, and commits', async (t) => {
     const tracked = createTracked((statement) => {
-        if (statement.startsWith('SELECT id FROM cash_shifts')) return [[{ id: 's1' }]];
+        if (statement.startsWith('SELECT id, difference_limit FROM cash_shifts')) return [[{ id: 's1' }]];
         const balance = balanceRoute(statement, { inflow: 25, opening: 10 });
         if (balance) return balance;
         return [{ affectedRows: 1 }];
@@ -283,7 +285,7 @@ test('addShiftPayment inserts a payment with defaults, refreshes the balance, au
 
 test('addShiftPayment with an order but no prior payment inserts it (idempotency lookup misses)', async (t) => {
     const tracked = createTracked((statement) => {
-        if (statement.startsWith('SELECT id FROM cash_shifts')) return [[{ id: 's1' }]];
+        if (statement.startsWith('SELECT id, difference_limit FROM cash_shifts')) return [[{ id: 's1' }]];
         if (statement.startsWith('SELECT id FROM shift_payments')) return [[]];
         const balance = balanceRoute(statement);
         if (balance) return balance;
@@ -303,7 +305,7 @@ test('addShiftPayment with an order but no prior payment inserts it (idempotency
 
 test('addShiftPayment idempotency lookup defaults method to cash and type to sale', async (t) => {
     const tracked = createTracked((statement) => {
-        if (statement.startsWith('SELECT id FROM cash_shifts')) return [[{ id: 's1' }]];
+        if (statement.startsWith('SELECT id, difference_limit FROM cash_shifts')) return [[{ id: 's1' }]];
         if (statement.startsWith('SELECT id FROM shift_payments')) return [[{ id: 'p-old' }]];
         const balance = balanceRoute(statement);
         if (balance) return balance;

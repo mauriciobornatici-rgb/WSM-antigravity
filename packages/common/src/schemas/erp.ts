@@ -674,6 +674,9 @@ export const cashShiftOpenSchema = z.object({
   difference_limit: z.coerce.number().min(0).max(999999999.99).multipleOf(0.01).optional(),
   // AUD-021: the count differs from the close before and whoever opens has seen it and confirms.
   confirm_difference: z.boolean().optional(),
+  // ADR-037: cash that moved with the register closed, declared by a supervisor when it opens.
+  withdrawn_to_treasury: z.coerce.number().min(0).max(999999999.99).multipleOf(0.01).optional(),
+  float_from_treasury: z.coerce.number().min(0).max(999999999.99).multipleOf(0.01).optional(),
   opened_by: optionalUuidSchema,
 });
 
