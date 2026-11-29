@@ -2,6 +2,9 @@ import pool from '../../config/db.js';
 import auditService from '../../services/audit.service.js';
 import { returnsService } from '../../services/warranties.service.js';
 import { businessError } from '../../utils/businessError.js';
+import { withNamedLockTransaction } from '../../utils/namedLock.js';
+
+const BUSY = { error: 'busy', message: 'Otra persona está dando de baja este envío: esperá unos segundos y actualizá la pantalla.' };
 
 // How the return created for a lost shipment is told apart from one the customer brought.
 export const LOST_SHIPMENT_CHANNEL = 'lost_shipment';
@@ -22,24 +25,14 @@ class LostShipmentUseCase {
     }
 
     async execute(shipmentId, options = {}) {
-        // The shipment row stays locked from the first check to the last write: a second request
-        // (a double click) waits and then finds the order already returned.
-        const connection = await this.db.getConnection();
-        try {
-            await connection.beginTransaction();
-            const result = await this._writeOff(connection, shipmentId, options);
-            await connection.commit();
-            return result;
-        } catch (error) {
-            await connection.rollback();
-            throw error;
-        } finally {
-            connection.release();
-        }
+        // A lock by name, not on a row (AUD-020): the return below takes the order on other
+        // connections, and every other path locks order then shipment. Holding the shipment row
+        // here would wait on them in a circle the database cannot see.
+        return withNamedLockTransaction(this.db, `lost_shipment:${shipmentId}`, BUSY, (connection) => this._writeOff(connection, shipmentId, options));
     }
 
     async _writeOff(connection, shipmentId, { userId = null, ipAddress = null } = {}) {
-        const [shipments] = await connection.query('SELECT id, order_id, status FROM shipments WHERE id = ? FOR UPDATE', [shipmentId]);
+        const [shipments] = await this.db.query('SELECT id, order_id, status FROM shipments WHERE id = ? LIMIT 1', [shipmentId]);
         const shipment = shipments[0];
         if (!shipment) throw businessError(404, { error: 'shipment_not_found', message: 'Envío no encontrado.' });
         if (shipment.status !== 'lost') {
@@ -57,16 +50,13 @@ class LostShipmentUseCase {
         if (order.status !== 'dispatched') {
             throw businessError(409, { error: 'order_not_dispatched', message: 'El pedido de este envío ya no está despachado.' });
         }
-        // A sale on account that was never invoiced is debt carried by the order itself: closing
-        // the order would drop the debt and the credit note would credit it a second time.
-        const [creditSplits] = await this.db.query(
-            "SELECT 1 FROM order_payments WHERE order_id = ? AND payment_method = 'credit_account' LIMIT 1",
-            [order.id]
-        );
-        if (!order.invoice_id && (order.payment_method === 'credit_account' || creditSplits.length > 0)) {
+        // AUD-020: the credit note corrects an invoice. Without one there is no sale posted to
+        // reverse, and what the customer paid (if anything) sits as an advance: crediting would
+        // hand back money that never came in, or reverse a sale that was never recorded.
+        if (!order.invoice_id) {
             throw businessError(409, {
                 error: 'invoice_required',
-                message: 'El pedido se vendió en cuenta corriente y no está facturado: facturalo antes de dar de baja el envío.',
+                message: 'El pedido de este envío no está facturado: facturalo antes de darlo de baja, porque la nota de crédito corrige esa factura.',
             });
         }
 
@@ -84,8 +74,12 @@ class LostShipmentUseCase {
         }
 
         // What is left to give back of each product (earlier returns already count).
+        // What was invoiced is what left and was charged (a partly picked order invoices fewer units).
         const [lines] = await this.db.query(
-            `SELECT oi.product_id, SUM(oi.quantity) AS quantity FROM order_items oi WHERE oi.order_id = ? GROUP BY oi.product_id`,
+            `SELECT ii.product_id, SUM(ii.quantity) AS quantity
+             FROM invoices i JOIN invoice_items ii ON ii.invoice_id = i.id
+             WHERE i.order_id = ? AND i.deleted_at IS NULL AND ii.product_id IS NOT NULL
+             GROUP BY ii.product_id`,
             [order.id]
         );
         const [returned] = await this.db.query(
@@ -101,21 +95,9 @@ class LostShipmentUseCase {
             .map((line) => ({ product_id: line.product_id, quantity: Number(line.quantity || 0) - (returnedByProduct.get(line.product_id) || 0) }))
             .filter((item) => item.quantity > 0)
             .map((item) => ({ ...item, condition_status: 'loss', reason_code: 'other', item_condition: 'damaged' }));
-        // Nothing left to give back. Either an earlier attempt made the return and stopped before
-        // closing the order (only the closing is left), or the customer already returned everything:
-        // then nothing was lost and there is nothing to write off.
-        if (items.length === 0) {
-            const [earlier] = await this.db.query(
-                "SELECT id FROM client_returns WHERE order_id = ? AND deleted_at IS NULL AND status = 'approved' AND channel = ? LIMIT 1",
-                [order.id, LOST_SHIPMENT_CHANNEL]
-            );
-            if (earlier.length === 0) {
-                throw businessError(409, {
-                    error: 'nothing_to_write_off',
-                    message: 'Todo lo de este pedido ya figura devuelto por el cliente: no queda mercadería para dar de baja.',
-                });
-            }
-        }
+        // Nothing left to give back: an earlier attempt made the return and stopped before closing
+        // the order, or the customer had already returned everything. Either way only the
+        // closing is left, with no new credit note.
         let created = { id: null };
         let approved = { credit_note_id: null, credit_note_number: null, total_amount: 0 };
         if (items.length > 0) {
@@ -136,7 +118,11 @@ class LostShipmentUseCase {
             }
         }
 
-        await connection.query("UPDATE orders SET status = 'returned' WHERE id = ? AND status = 'dispatched'", [order.id]);
+        const [closing] = await connection.query("UPDATE orders SET status = 'returned' WHERE id = ? AND status = 'dispatched'", [order.id]);
+        if (closing.affectedRows !== 1) {
+            // The order changed while the return was being made: say so instead of logging a write-off that did not close it.
+            throw businessError(409, { error: 'order_changed', message: 'El pedido cambió mientras se daba de baja el envío. Actualizá la pantalla y revisá el pedido.' });
+        }
             await connection.query(
                 `INSERT INTO shipment_events (id, shipment_id, status, occurred_at, description, source, user_id)
                  VALUES (UUID(), ?, 'lost', NOW(), ?, 'system', ?)`,

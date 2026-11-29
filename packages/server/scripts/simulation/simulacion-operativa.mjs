@@ -449,7 +449,7 @@ async function main() {
     await step('13. Reintegro en efectivo y NC manual idempotente', async () => {
         const before = await clientBalance(ctx.client2.id);
         check('Cliente mostrador queda con 24.200 a favor tras la devolución', before, -24200);
-        await call('POST', `/api/cash-shifts/${ctx.shift.id}/payments`, { order_id: ctx.posOrderId, amount: 12100, payment_method: 'cash', type: 'refund' });
+        await call('POST', `/api/client-returns/${ctx.cliRet.id}/refunds`, { method: 'cash', amount: 12100, cash_register_id: ctx.register.id, idempotency_key: uuid() });
         ctx.cashExpected -= 12100;
         check('Caja baja por el reintegro', await shiftExpected(), ctx.cashExpected);
         check('El reintegro en efectivo reduce el saldo a favor del cliente (−12.100)', await clientBalance(ctx.client2.id), -12100);
@@ -478,8 +478,10 @@ async function main() {
         check('Saldo proveedor tras pago en efectivo', await supplierBalance(), 310300);
         const tooBig = await call('POST', '/api/supplier-payments', { supplier_id: ctx.supplier.id, cash_register_id: ctx.register.id, payments: [{ amount: 9999999, payment_method: 'Efectivo' }] }).catch((e) => e);
         check('Pagar en efectivo más de lo que hay en caja → 409', tooBig.status, 409);
-        const creditRefund = await call('POST', `/api/cash-shifts/${ctx.shift.id}/payments`, { amount: 10, payment_method: 'credit_account', type: 'refund' }).catch((e) => e);
-        check('Reintegro "a cuenta corriente" → 400', creditRefund.status, 400);
+        const looseRefund = await call('POST', `/api/cash-shifts/${ctx.shift.id}/payments`, { amount: 10, payment_method: 'cash', type: 'refund' }).catch((e) => e);
+        check('Reintegro suelto desde la caja, sin devolución → 400', looseRefund.status, 400);
+        const overRefund = await call('POST', `/api/client-returns/${ctx.cliRet.id}/refunds`, { method: 'cash', amount: 99999, cash_register_id: ctx.register.id, idempotency_key: uuid() }).catch((e) => e);
+        check('Reintegrar más de lo que queda de la devolución → 409', overRefund.status, 409);
 
         // ADR-015: "Caja 2" (tesorería) se alimenta desde la caja y paga proveedores
         const treasury0 = Number((await call('GET', '/api/treasury')).balance);

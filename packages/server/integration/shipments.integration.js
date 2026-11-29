@@ -143,6 +143,17 @@ test('ADR-032: a lost shipment is written off as a loss and the customer is cred
         (err) => err.statusCode === 409 && err.responseBody.error === 'shipment_not_lost'
     );
     await shipmentService.addEvent(shipment.id, { status: 'lost', description: 'El transportista no lo encuentra' });
+    // AUD-020: the credit note corrects an invoice, so there has to be one.
+    await assert.rejects(
+        () => lostShipment.execute(shipment.id),
+        (err) => err.statusCode === 409 && err.responseBody.error === 'invoice_required'
+    );
+    const invoice = await salesService.createInvoice(orderId, { invoice_type: 'B', point_of_sale: 95 }, null);
+    // The online shop cannot turn a lost parcel into a delivered order.
+    await assert.rejects(
+        () => salesService.transitionOrderStatus(orderId, 'delivered', null, { external: true }),
+        (err) => err.statusCode === 409 && err.responseBody.error === 'shipment_closed_without_delivery'
+    );
 
     const result = await lostShipment.execute(shipment.id);
     // 2 units at 100 net + 21 %.
@@ -162,7 +173,25 @@ test('ADR-032: a lost shipment is written off as a loss and the customer is cred
         () => lostShipment.execute(shipment.id),
         (err) => err.statusCode === 409 && err.responseBody.error === 'shipment_loss_resolved'
     );
-    const [notes] = await pool.query("SELECT id FROM credit_notes WHERE reference_type = 'return' AND reference_id = ?", [result.return_id]);
+    const [notes] = await pool.query("SELECT id, invoice_id FROM credit_notes WHERE reference_type = 'return' AND reference_id = ?", [result.return_id]);
+    assert.equal(notes.length, 1);
+    assert.equal(notes[0].invoice_id, invoice.id, 'the note corrects the invoice of the order');
+});
+
+test('AUD-020: two write-offs of the same lost shipment at once credit the customer once', async () => {
+    const { default: lostShipment } = await import('../domains/shipping/LostShipmentUseCase.js');
+    const carrierId = await seedCarrier();
+    const { orderId } = await packedDeliveryOrder(1);
+    await salesService.dispatchOrder(orderId, { shipping_method: 'delivery', carrier_id: carrierId }, null);
+    await salesService.createInvoice(orderId, { invoice_type: 'B', point_of_sale: 95 }, null);
+    const [shipment] = await shipmentsOf(orderId);
+    await shipmentService.addEvent(shipment.id, { status: 'lost', description: 'Sin rastro' });
+
+    const results = await Promise.allSettled([lostShipment.execute(shipment.id), lostShipment.execute(shipment.id)]);
+    assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1);
+    const [returns] = await pool.query("SELECT id FROM client_returns WHERE order_id = ? AND status = 'approved'", [orderId]);
+    assert.equal(returns.length, 1);
+    const [notes] = await pool.query("SELECT id FROM credit_notes WHERE reference_type = 'return' AND reference_id = ?", [returns[0].id]);
     assert.equal(notes.length, 1);
 });
 

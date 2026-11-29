@@ -1,5 +1,40 @@
 # Evidencia de revisión — WSM SportsERP
 
+## AUD-020 — 2026-11-29 — ADR-032 a ADR-034 (envío extraviado, reintegro, control diario, cierre de caja, respaldos): `guardian-integridad`, `revisor-seguridad` y `revisor-ux`
+
+Revisión de lo mergeado después de `c481d25` (PR #18 y #19) y de la rama `feat/cierre-de-caja-y-respaldos` (PR #20). No se corrió el auditor externo. Cada hallazgo se verificó en el código antes de corregirlo.
+
+**Error de proceso:** el PR #19 se mergeó con un job del CI en rojo (el merge quedó encadenado al chequeo sin frenar ante el resultado). La prueba que fallaba era del control de diferencias de arqueo; el arreglo está en el PR #20. Regla desde ahora: mirar el resultado de los checks antes de mergear, nunca en el mismo comando.
+
+**Corregido**
+- **Baja del envío extraviado sin factura** (guardián A1 y A2): acreditaba plata que nunca entró o revertía una venta nunca asentada. Ahora exige que el pedido esté facturado, y toma las unidades facturadas (guardián M1: con faltante de picking fallaba o acreditaba de más).
+- **Baja serializada con un lock por nombre** (guardián M2, seguridad 3): el lock de fila se cruzaba con las rutas que toman pedido y después envío. Una devolución pendiente frena la baja. Se controla que el pedido haya quedado "devuelto" antes de registrar la baja.
+- **Tiendanube no puede marcar "entregado" un pedido con el envío extraviado** (guardián M3), y el control de extraviados sin dar de baja ya no se apaga si el pedido cambia de estado.
+- **Reintegro suelto desde la caja** (guardián M5): `POST /cash-shifts/:id/payments` ya no acepta `refund`. El dinero vuelve al cliente solo por una devolución, con sus topes.
+- **Cierre de caja** (seguridad 1): un cajero cierra solo el turno que abrió; el importe contado tiene máximo.
+- **Control diario** (seguridad 2; guardián M7 y M8; UX A1 a A3, M1 a M6):
+  - la corrida manual reutiliza la de los últimos 3 minutos;
+  - diferencias de arqueo con ventana fija de 26 horas (antes "desde el control anterior": correrlo dos veces la ocultaba);
+  - avisos de Tiendanube: cuentan los reintentos vencidos y los fallidos del último mes;
+  - los controles en rojo se muestran una vez, con su grupo; aviso si el control quedó viejo; anuncio para lector de pantalla; textos sin jerga.
+- **Reintegro** (UX M10 a M12): importe con coma, importe en el botón y lo que queda a favor.
+- **Respaldo:** su antigüedad se mide con una columna que no depende de la zona horaria de la sesión.
+
+**Pendiente de decisión del usuario**
+1. Qué ve el gerente en el control diario: saldos contables y faltantes de caja con el nombre del cajero.
+2. Tope para asentar una diferencia de caja sin el visto de un gerente.
+3. Cuenta del faltante de caja (hoy Gastos generales) y qué hacer con los turnos cerrados con diferencia antes de ADR-034.
+4. Saldo inicial de un turno distinto del último cierre: asentar, justificar o bloquear.
+5. Pérdida por extravío: hoy va a mermas. Alternativa: un crédito contra el transportista o el seguro.
+6. Factura que ya tiene otra nota de crédito: hoy la baja del extraviado se frena.
+7. Reintegro de pedidos cobrados con tarjeta o MercadoPago: hoy solo efectivo o transferencia.
+8. El usuario de la base que corre el respaldo necesita permiso de escritura en `backup_runs`.
+
+**Pendiente técnico anotado**
+- Reintegro sin cliente: el tope es el total de la devolución, no lo cobrado del pedido (guardián M4). Devolución de un pedido sin facturar: el asiento revierte una venta no registrada (ya existía en `approveReturn`).
+- Sin pruebas de cliente para Control diario, Envíos y Reintegro. `imports.integration.js` falló entero una vez y no se repitió. La cobertura falló una vez por una prueba intermitente.
+- Tablas de Envíos y Devoluciones en pantalla angosta; foco después de dar de baja un envío; "visto" por control.
+
 ## AUD-019 — 2026-11-29 — ADR-030 y ADR-031 (envíos, devoluciones, etapa 0): `guardian-integridad`, `revisor-seguridad`, `revisor-ux` y `auditor-externo`
 
 Revisión del incremento ya mergeado (`2ec598c..1fdf711`, PR #13 y #16). Veredicto del auditor: **con reservas**. Seguridad: nada explotable alto. Cada hallazgo se verificó en el código antes de corregirlo; las correcciones van en la rama `feat/reintegros-y-envios-tiendanube`.

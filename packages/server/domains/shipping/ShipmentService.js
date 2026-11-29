@@ -241,7 +241,16 @@ export class ShipmentService {
             await this._insertEvent(connection, id, { status: 'dispatched', description: 'Despacho informado en el pedido', source, userId });
             return id;
         }
-        if (!open) return null;
+        if (!open) {
+            if (last?.status === 'lost' && nextStatus !== 'cancelled') {
+                // AUD-020: the online shop saying "delivered" does not find a lost parcel.
+                throw businessError(409, {
+                    error: 'shipment_closed_without_delivery',
+                    message: 'El envío de este pedido figura extraviado: no se puede marcar como entregado. Dalo de baja desde Envíos.',
+                });
+            }
+            return null;
+        }
         if (nextStatus === 'cancelled') {
             await connection.query("UPDATE shipments SET status = 'cancelled' WHERE id = ?", [last.id]);
             await this._insertEvent(connection, last.id, { status: 'cancelled', description: 'El pedido se anuló', source, userId });

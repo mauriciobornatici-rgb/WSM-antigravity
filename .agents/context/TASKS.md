@@ -16,15 +16,16 @@ Objetivos del usuario: devoluciones trazadas (no hace falta seguir cada unidad v
 **Plan, hallazgos con evidencia y decisiones: [PLAN_INTEGRAL_2026-11-29](../../docs/execution/PLAN_INTEGRAL_2026-11-29.md).** Leelo antes de seguir.
 
 - Etapas: 0 poner a salvo, 1 base de operación, 2 envíos, 3 devoluciones, 4 contabilidad de uso diario, 5 salida a producción, 6 mantenimiento continuo.
-- **Avance 2026-11-29** (detalle en la sección "Avance" del plan y en ADR-030 a ADR-033):
-  - En `main` (`d233cbc`): PR #13, #16, #17 y #18. Los #14 y #15 quedaron incluidos y cerrados.
-  - Migraciones 071 a 075 aplicadas en QA y en las bases locales (autorizado). 076: solo en QA.
-  - Revisiones independientes hechas (AUD-019); el usuario respondió las cuatro decisiones (ADR-032).
-  - Rama `feat/control-diario`: control diario (1.5) con 17 controles, historial, corrida diaria y pantalla (ADR-033).
-  - Evidencia de la rama: validate 0 (1102 + 123); coverage 95,88/90,45/93,25; `qa:integration` 180/180 en 4 de 5 corridas (en una falló entero `imports.integration.js`, sin aserción visible: a investigar); RBAC OK (3 casos nuevos); E2E 6/6; simulación 175/175.
-  - Sin probar en el navegador: la pantalla "Control diario" (la 076 no está en las bases locales) y la baja del envío extraviado.
-- Próxima acción: revisión independiente del control diario y de la baja del envío extraviado; después 2.5 (transportista, código y novedades de Tiendanube), 3.5 cambio por otro producto, registro de respaldos y aviso cuando el control da rojo.
-- Esperando al usuario: merge del PR de `feat/control-diario` y aplicar la 076 en las bases locales; hosting (1.1); transportistas (2.8); mover las credenciales de producción (0.3); decidir con quien lleva la contabilidad si el faltante o sobrante de caja se asienta al cerrar.
+- **Avance 2026-11-29** (detalle en la sección "Avance" del plan, ADR-030 a ADR-034 y AUD-019/020):
+  - En `main` (`386d4ee`): PR #13 y #16 a #19. **El #19 entró con un job del CI en rojo** (error de proceso, ver AUD-020); lo arregla el PR #20.
+  - Migraciones: 071 a 076 en QA y en las dos bases locales; 077 en QA y en `wsm_sports_erp`.
+  - Rama `feat/cierre-de-caja-y-respaldos` (PR #20): asiento de la diferencia del arqueo (ADR-034), registro de respaldos (077), contador del control diario en el menú y las correcciones de AUD-020 (integridad, seguridad y UX).
+  - Evidencia de la rama: validate 0 (1106 + 123); coverage 95,82/90,30/93,20 (una corrida salió con error por una prueba intermitente y no se repitió); `qa:integration` 182/182; RBAC OK; E2E 6/6; simulación 176/176.
+  - Probado en el navegador: reintegro por transferencia y la pantalla "Control diario" (antes de las correcciones de AUD-020). Sin probar en el navegador: la baja del envío extraviado y los cambios de AUD-020.
+- Próxima acción: mergear el PR #20 con el CI en verde; después 2.5 (transportista, código y novedades de Tiendanube), 3.5 cambio por otro producto y pruebas de cliente de las pantallas nuevas.
+- Esperando al usuario: merge del PR #20; las ocho decisiones de AUD-020; hosting (1.1); transportistas (2.8); mover las credenciales de producción (0.3).
+- Regla de trabajo: mirar el resultado de `gh pr checks` antes de mergear, nunca en el mismo comando.
+
 ## Objetivo
 
 Endurecer la app (seguridad, confiabilidad, mantenibilidad, UX) con la capa Claude

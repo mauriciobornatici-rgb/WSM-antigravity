@@ -677,7 +677,9 @@ export const shiftPaymentSchema = z.object({
   order_id: optionalUuidSchema,
   payment_method: shiftPaymentMethodSchema.optional(),
   amount: z.coerce.number().positive(),
-  type: z.enum(['sale', 'income', 'refund', 'expense']).optional(),
+  // No 'refund': money goes back to a customer only through a return (client-returns/:id/refunds),
+  // which caps it at what the return and the customer's account allow.
+  type: z.enum(['sale', 'income', 'expense']).optional(),
 });
 
 // 13. Warranties

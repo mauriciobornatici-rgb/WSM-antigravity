@@ -306,14 +306,15 @@ const cashShiftDifferences = {
     group: 'Cuentas y cajas',
     label: 'Los arqueos de caja cerraron sin diferencias',
     hint: 'Preguntale a quien cerró la caja a qué se debe la diferencia. La diferencia ya quedó anotada en la contabilidad al cerrar. Acá se ven los cierres del último día.',
-    // A fixed day, not "since the run before": running the control again must not hide a difference.
+    // A fixed window, not "since the run before": running the control again must not hide a
+    // difference. 26 hours, because the daily run comes every 24 to 25.
     async run(db) {
         const [rows] = await db.query(
             `SELECT cr.name AS register_name, cs.closed_at, cs.difference, u.name AS closed_by_name
              FROM cash_shifts cs
              LEFT JOIN cash_registers cr ON cr.id = cs.cash_register_id
              LEFT JOIN users u ON u.id = cs.closed_by
-             WHERE cs.status = 'closed' AND cs.closed_at >= NOW() - INTERVAL 1 DAY AND ABS(cs.difference) >= 0.01
+             WHERE cs.status = 'closed' AND cs.closed_at >= NOW() - INTERVAL 26 HOUR AND ABS(cs.difference) >= 0.01
              ORDER BY ABS(cs.difference) DESC LIMIT 10`);
         return {
             ok: rows.length === 0,
@@ -394,8 +395,10 @@ const tiendanubeWebhooks = {
         if (!state.configured) return NO_ONLINE_SHOP;
         if (!state.connected) return { ok: false, value: 'Tiendanube figura desconectada', hint: 'Volvé a conectar la tienda en Tienda online.' };
         const counts = await one(db,
-            `SELECT COALESCE(SUM(status = 'failed' AND attempts >= max_attempts AND created_at >= NOW() - INTERVAL 7 DAY), 0) AS dead,
-                    COALESCE(SUM(status IN ('received', 'processing') AND created_at < NOW() - INTERVAL 15 MINUTE), 0) AS stuck
+            `SELECT COALESCE(SUM(status = 'failed' AND attempts >= max_attempts AND created_at >= NOW() - INTERVAL 30 DAY), 0) AS dead,
+                    -- waiting too long, or due for a retry nobody is making (the worker is down)
+                    COALESCE(SUM((status IN ('received', 'processing') AND created_at < NOW() - INTERVAL 15 MINUTE)
+                        OR (status = 'failed' AND attempts < max_attempts AND next_attempt_at < NOW() - INTERVAL 15 MINUTE)), 0) AS stuck
              FROM tiendanube_webhook_events WHERE status IN ('received', 'processing', 'failed')`);
         const dead = Number(counts.dead || 0);
         const stuck = Number(counts.stuck || 0);
@@ -404,12 +407,13 @@ const tiendanubeWebhooks = {
         const [rows] = await db.query(
             `SELECT event, status, LEFT(error_message, 120) AS error, created_at
              FROM tiendanube_webhook_events
-             WHERE (status = 'failed' AND attempts >= max_attempts AND created_at >= NOW() - INTERVAL 7 DAY)
+             WHERE (status = 'failed' AND attempts >= max_attempts AND created_at >= NOW() - INTERVAL 30 DAY)
                 OR (status IN ('received', 'processing') AND created_at < NOW() - INTERVAL 15 MINUTE)
+                OR (status = 'failed' AND attempts < max_attempts AND next_attempt_at < NOW() - INTERVAL 15 MINUTE)
              ORDER BY created_at DESC LIMIT 10`);
         return {
             ok: false,
-            value: [dead ? `${dead} fallidos esta semana` : null, stuck ? `${stuck} trabados` : null].filter(Boolean).join(' · '),
+            value: [dead ? `${dead} que no entraron este mes` : null, stuck ? `${stuck} trabados` : null].filter(Boolean).join(' · '),
             // The event name and the error text are technical: only what happened, in words.
             detail: rows.map((row) => `${WEBHOOK_EVENT_TEXT[row.event] || 'Aviso de la tienda'} del ${day(row.created_at)}: ${row.status === 'failed' ? 'no entró' : 'sin procesar todavía'}`),
         };
@@ -480,7 +484,7 @@ const shipmentsLostUnresolved = {
         const [rows] = await db.query(
             `SELECT s.recipient_name, s.carrier_name, s.order_id, s.updated_at
              FROM shipments s JOIN orders o ON o.id = s.order_id
-             WHERE s.status = 'lost' AND o.status = 'dispatched' AND o.deleted_at IS NULL
+             WHERE s.status = 'lost' AND o.status NOT IN ('returned', 'cancelled') AND o.deleted_at IS NULL
              ORDER BY s.updated_at LIMIT 10`);
         return {
             ok: rows.length === 0,

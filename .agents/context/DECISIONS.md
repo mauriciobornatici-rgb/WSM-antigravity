@@ -80,6 +80,16 @@ Este registro documenta las decisiones estructurales y de arquitectura que condi
 - **DB remota:** en desarrollo el servidor rechaza un `DB_HOST` no local salvo `ALLOW_REMOTE_DB=true`.
 - **Migraciones nuevas:** permitidas, probadas únicamente en `wsm_qa` (127.0.0.1:33308); las históricas no se editan.
 
+### ADR-034 — La diferencia del arqueo se asienta al cerrar el turno (usuario, 2026-11-29)
+- **Decisión del usuario:** "si que se asiente al cerrar el turno".
+- Al cerrar el turno, lo que el conteo dio de menos o de más se asienta en la misma transacción: faltante, Debe Gastos generales (5.1.02.01) y Haber Caja; sobrante, Debe Caja y Haber Otros ingresos (4.2.01.01). Sin diferencia no hay asiento.
+- La cuenta la eligió el coordinador con las que ya existen. Queda a confirmar con quien lleva la contabilidad si quiere una cuenta propia de faltantes de caja.
+- Un cajero cierra solo el turno que abrió; el de otra persona, un gerente o quien lleva la contabilidad (AUD-020).
+- No cubierto: los turnos cerrados antes de este cambio, y un saldo inicial distinto del último cierre.
+- **Respaldos (migración 077):** el script de respaldo registra cada respaldo terminado y el control diario avisa si el último tiene más de 24 horas. Al correrlo escribe esa fila en la base que respalda.
+- **Envío extraviado (ajuste a ADR-032):** la baja exige el pedido facturado y acredita las unidades facturadas. Si el cliente ya había devuelto todo, solo cierra el pedido.
+- **Reintegros:** solo a través de una devolución. La caja ya no acepta un "reintegro" suelto.
+
 ### ADR-033 — Control diario (coordinador por delegación del usuario, 2026-11-29)
 - **Origen:** plan integral 1.5. Los controles ya existían como scripts sueltos; ahora corren solos una vez por día y se ven en la pantalla "Control diario".
 - **Cómo corre:**
@@ -91,9 +101,9 @@ Este registro documenta las decisiones estructurales y de arquitectura que condi
 - **Controles (17):** inventario contable contra stock valuado; mercadería recibida sin facturar; notas de crédito a recibir; asientos balanceados; stock negativo o sobrerreservado; stock contra movimientos; reservas contra pedidos pendientes; cuenta Proveedores contra saldos; cajas abiertas hace más de un día; diferencias de arqueo; facturas sin CAE y conflictos con ARCA; avisos de Tiendanube; publicación de stock en Tiendanube; envíos con la fecha estimada vencida; envíos extraviados sin dar de baja.
 - **Límites conocidos:**
   - **Clientes:** la cuenta Clientes no es igual a la suma de saldos de clientes por cómo está armado el sistema (ventas en cuenta corriente sin facturar, anticipos, facturas a consumidor final). Se muestra como informativo hasta probar la identidad exacta.
-  - **Respaldo:** el script de respaldo no deja registro en la base, así que queda "sin controlar". Se resuelve con el servidor (etapa 1): una tabla que el respaldo actualice.
+  - **Respaldo:** resuelto en ADR-034 (migración 077). En una base sin respaldos registrados que no es producción, queda "sin controlar".
   - **Inventario contable:** no se controla hasta correr la transición de valuación (ADR-027) en esa base.
-  - **Diferencias de arqueo:** el cierre de caja no asienta el faltante o sobrante. Pendiente de decisión con quien lleva la contabilidad.
+  - **Diferencias de arqueo:** se asientan al cerrar el turno (ADR-034).
   - Con más de un servidor, dos podrían correr el control a la vez.
   - En producción, "stock contra movimientos" y "Proveedores" pueden dar rojo por datos anteriores a las reparaciones pendientes.
 ### ADR-032 — Decisiones del usuario sobre AUD-019 (usuario, 2026-11-29)
