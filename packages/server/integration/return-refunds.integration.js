@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 
-import { closePool, pool, seedProduct } from './helpers/qaDb.js';
+import { closePool, closeRegister, pool, seedOpenRegister, seedProduct } from './helpers/qaDb.js';
 import { CreateOrderUseCase } from '../domains/sales/CreateOrderUseCase.js';
 import { returnsService } from '../services/warranties.service.js';
 import returnRefundService from '../domains/returns/ReturnRefundService.js';
@@ -12,19 +12,6 @@ const createOrder = new CreateOrderUseCase({ onStockChanged: async () => {} });
 test.after(async () => {
     await closePool();
 });
-
-async function seedOpenRegister(cash = 1000) {
-    const registerId = crypto.randomUUID();
-    const shiftId = crypto.randomUUID();
-    await pool.query("INSERT INTO cash_registers (id, name, status, current_shift_id) VALUES (?, ?, 'open', ?)", [registerId, `Caja QA ${registerId.slice(0, 8)}`, shiftId]);
-    await pool.query("INSERT INTO cash_shifts (id, cash_register_id, opening_balance, expected_balance, status) VALUES (?, ?, ?, ?, 'open')", [shiftId, registerId, cash, cash]);
-    return { registerId, shiftId };
-}
-
-async function closeRegister({ registerId, shiftId }) {
-    await pool.query("UPDATE cash_shifts SET status = 'closed' WHERE id = ?", [shiftId]);
-    await pool.query("UPDATE cash_registers SET status = 'closed', current_shift_id = NULL WHERE id = ?", [registerId]);
-}
 
 // A counter sale of 2 units at 100 net (121 final each) and the approved return of one of them.
 async function approvedReturn({ clientId = null } = {}) {

@@ -359,6 +359,8 @@ test('createManualInvoice returns the invoice already linked to an order', async
             if (statement.includes('SELECT * FROM invoices WHERE id')) {
                 return [[{ id: 'invoice-1', order_id: 'order-1', total_amount: 1210 }]];
             }
+            // The shift is locked first only when the invoice will collect cash: here nothing is planned.
+            if (statement.includes('FROM order_payments')) return [[]];
             throw new Error(`Unexpected SQL in invoice replay test: ${statement}`);
         }
     };
@@ -433,6 +435,22 @@ test('createManualInvoice computes granular Mixed-VAT and rounds line-by-line co
             if (statement.includes('FROM journal_entries je')) {
                 return [[{ id: 'existing-entry' }]];
             }
+            // ADR-037: the cash payment enters the one open shift.
+            if (statement.includes("FROM cash_shifts WHERE status = 'open'")) {
+                return [[{ id: 'shift-1' }]];
+            }
+            if (statement.includes('FROM cash_shifts WHERE id = ?') && statement.includes('FOR UPDATE')) {
+                return [[{ id: 'shift-1' }]];
+            }
+            if (statement.includes('FROM shift_payments')) {
+                return [[{ inflow: 0, outflow: 0 }]];
+            }
+            if (statement.includes('opening_balance FROM cash_shifts')) {
+                return [[{ opening_balance: 0 }]];
+            }
+            if (statement.includes('INSERT INTO shift_payments') || statement.includes('UPDATE cash_shifts')) {
+                return [{ affectedRows: 1 }];
+            }
             throw new Error(`Unexpected SQL inside test: ${statement}`);
         }
     };
@@ -491,6 +509,10 @@ test('createManualInvoice computes granular Mixed-VAT and rounds line-by-line co
         assert.equal(net_amount, 281.00); // 200 + 81
         assert.equal(vat_amount, 50.51); // 42.00 + 8.51
         assert.equal(total_amount_param, 331.51);
+        // ADR-037: the cash collected with the manual invoice leaves one 'collection' line in the shift.
+        const shiftInserts = connectionCalls.filter((c) => c.sql.includes('INSERT INTO shift_payments'));
+        assert.equal(shiftInserts.length, 1);
+        assert.deepEqual([shiftInserts[0].params[1], shiftInserts[0].params[3], shiftInserts[0].params[4]], ['shift-1', 331.51, 'collection']);
         assert.equal(auditCalls.length, 1);
         assert.equal(auditCalls[0].action, 'CREATE_MANUAL_INVOICE');
         assert.equal(auditCalls[0].entity_type, 'invoice');

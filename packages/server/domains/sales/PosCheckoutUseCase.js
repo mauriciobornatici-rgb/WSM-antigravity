@@ -97,7 +97,7 @@ export class PosCheckoutUseCase {
                     invoice_type: invoiceType,
                     point_of_sale: pointOfSale,
                     payments,
-                }, userId, connection, { checkReceiverCondition: !isOfflineReplay(orderData) });
+                }, userId, connection, { checkReceiverCondition: !isOfflineReplay(orderData), cashInShift: true });
             } else if (order.invoice_id) {
                 const [invoices] = await connection.query('SELECT * FROM invoices WHERE id = ?', [order.invoice_id]);
                 invoice = invoices[0] || null;

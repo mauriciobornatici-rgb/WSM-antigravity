@@ -200,6 +200,8 @@ test('getOpenShift merges shift and balance summary and persists the expected ba
 test('openShift defaults the opening balance to 0 and the actor to null without a session user', async (t) => {
     const tracked = createTracked((statement) => {
         if (statement.startsWith('SELECT * FROM cash_registers')) return [[{ id: 'r1', status: 'closed' }]];
+        if (statement.startsWith('SELECT actual_balance FROM cash_shifts')) return [[]];
+        if (statement.includes('lim.difference_limit')) return [[{ difference_limit: 5000 }]];
         return [{ affectedRows: 1 }];
     });
     installPool(t, { tracked });
@@ -207,8 +209,8 @@ test('openShift defaults the opening balance to 0 and the actor to null without 
     const response = await runHandler(finance.openShift, { params: { id: 'r1' }, body: {} });
     assert.equal(response.body.success, true);
     const insert = tracked.calls.find((c) => c.statement.startsWith('INSERT INTO cash_shifts'));
-    // Last param: opening_difference (no previous close, so 0).
-    assert.deepEqual(insert.params, [response.body.id, 'r1', null, 0, 0, 0]);
+    // Last params: opening_difference (no previous close, so 0) and the limit in force.
+    assert.deepEqual(insert.params, [response.body.id, 'r1', null, 0, 0, 0, 5000]);
     assert.equal(response.body.opening_difference, 0);
     assert.equal(logs[0].data.user_id, null);
 });
@@ -216,6 +218,8 @@ test('openShift defaults the opening balance to 0 and the actor to null without 
 test('openShift rolls back, releases, and rethrows when the audit write fails', async (t) => {
     const tracked = createTracked((statement) => {
         if (statement.startsWith('SELECT * FROM cash_registers')) return [[{ id: 'r1', status: 'closed' }]];
+        // The close before counted the same 5: no difference to post.
+        if (statement.startsWith('SELECT actual_balance FROM cash_shifts')) return [[{ actual_balance: 5 }]];
         return [{ affectedRows: 1 }];
     });
     installPool(t, { tracked });
@@ -243,8 +247,8 @@ test('closeShift treats a missing actual balance as 0 and records null notes and
         if (statement.startsWith('SELECT * FROM cash_shifts')) {
             return [[{ id: 's1', status: 'open', cash_register_id: 'r1', expected_balance: 50, opening_balance: 50 }]];
         }
-        // No role on the test user: the difference is checked against the approval limit.
-        if (statement.includes('FROM company_settings')) return [[{ approval_limit: 5000 }]];
+        // No role on the test user: the difference is checked against the limit in force.
+        if (statement.includes('lim.difference_limit')) return [[{ difference_limit: 5000 }]];
         const balance = balanceRoute(statement, { opening: 50 });
         if (balance) return balance;
         return [{ affectedRows: 1 }];
@@ -259,7 +263,7 @@ test('closeShift treats a missing actual balance as 0 and records null notes and
 
 test('addShiftPayment inserts a payment with defaults, refreshes the balance, audits, and commits', async (t) => {
     const tracked = createTracked((statement) => {
-        if (statement.startsWith('SELECT id FROM cash_shifts')) return [[{ id: 's1' }]];
+        if (statement.startsWith('SELECT id, difference_limit FROM cash_shifts')) return [[{ id: 's1' }]];
         const balance = balanceRoute(statement, { inflow: 25, opening: 10 });
         if (balance) return balance;
         return [{ affectedRows: 1 }];
@@ -281,7 +285,7 @@ test('addShiftPayment inserts a payment with defaults, refreshes the balance, au
 
 test('addShiftPayment with an order but no prior payment inserts it (idempotency lookup misses)', async (t) => {
     const tracked = createTracked((statement) => {
-        if (statement.startsWith('SELECT id FROM cash_shifts')) return [[{ id: 's1' }]];
+        if (statement.startsWith('SELECT id, difference_limit FROM cash_shifts')) return [[{ id: 's1' }]];
         if (statement.startsWith('SELECT id FROM shift_payments')) return [[]];
         const balance = balanceRoute(statement);
         if (balance) return balance;
@@ -294,14 +298,14 @@ test('addShiftPayment with an order but no prior payment inserts it (idempotency
     });
     assert.equal(response.status, 200);
     const lookup = tracked.calls.find((c) => c.statement.startsWith('SELECT id FROM shift_payments'));
-    assert.deepEqual(lookup.params, ['s1', 'o1', 'card', 'sale']);
+    assert.deepEqual(lookup.params, ['s1', 'sale', 'o1', 'card', 'sale']);
     const insert = tracked.calls.find((c) => c.statement.startsWith('INSERT INTO shift_payments'));
     assert.deepEqual(insert.params, [response.body.id, 's1', 'o1', 'card', 80, 'sale']);
 });
 
 test('addShiftPayment idempotency lookup defaults method to cash and type to sale', async (t) => {
     const tracked = createTracked((statement) => {
-        if (statement.startsWith('SELECT id FROM cash_shifts')) return [[{ id: 's1' }]];
+        if (statement.startsWith('SELECT id, difference_limit FROM cash_shifts')) return [[{ id: 's1' }]];
         if (statement.startsWith('SELECT id FROM shift_payments')) return [[{ id: 'p-old' }]];
         const balance = balanceRoute(statement);
         if (balance) return balance;
@@ -311,7 +315,7 @@ test('addShiftPayment idempotency lookup defaults method to cash and type to sal
     const response = await runHandler(finance.addShiftPayment, { params: { id: 's1' }, body: { order_id: 'o1' } });
     assert.equal(response.body.idempotent_replay, true);
     const lookup = tracked.calls.find((c) => c.statement.startsWith('SELECT id FROM shift_payments'));
-    assert.deepEqual(lookup.params, ['s1', 'o1', 'cash', 'sale']);
+    assert.deepEqual(lookup.params, ['s1', 'sale', 'o1', 'cash', 'sale']);
 });
 
 test('createCashTransaction returns 404 when the register is missing', async (t) => {

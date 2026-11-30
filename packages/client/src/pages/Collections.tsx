@@ -27,6 +27,7 @@ import {
     CollectionsPaymentFormCard,
 } from "@/components/collections/CollectionsPaymentFormCard";
 import type { PaymentLine, CheckPortfolioFilter } from "@/components/collections/types";
+import { useCashRegisterChoice } from "@/components/cash/useCashRegisterChoice";
 
 function createPaymentLine(defaultAmount = ""): PaymentLine {
     return {
@@ -163,6 +164,10 @@ export default function CollectionsPage() {
         setPaymentLines((prev) => prev.map((line) => (line.id === lineId ? { ...line, ...patch } : line)));
     }
 
+    const cashChoice = useCashRegisterChoice(
+        paymentLines.some((line) => line.method === "cash" && Number(line.amount || 0) > 0)
+    );
+
     const { mutate: registerBulk, isPending: isRegistering } = useMutation({
         mutationFn: async () => {
             if (!selectedClientId) throw new Error("No client selected");
@@ -219,11 +224,14 @@ export default function CollectionsPage() {
             if (paymentNotes.trim()) {
                 payload.notes = paymentNotes.trim();
             }
+            if (cashChoice.cashRegisterId) {
+                payload.cash_register_id = cashChoice.cashRegisterId;
+            }
             return api.registerBulkInvoicePayments(payload);
         },
         onSuccess: (data) => {
             toast.success("Cobro registrado", {
-                description: `Se aplicaron ${formatMoney(data.total_paid)} a cuenta corriente.`,
+                description: `Se registró el cobro de ${formatMoney(data.total_paid)}.`,
             });
             queryClient.invalidateQueries({ queryKey: ["collections", "pending-invoices"] });
             queryClient.invalidateQueries({ queryKey: ["collections", "fiscal-status"] });
@@ -249,6 +257,7 @@ export default function CollectionsPage() {
         ) ||
         totalToRegister <= 0 ||
         totalToRegister - totalSelected > 0.01 ||
+        cashChoice.blocked ||
         isRegistering;
 
     return (
@@ -306,6 +315,7 @@ export default function CollectionsPage() {
                         isSubmitDisabled={isSubmitDisabled}
                         isRegistering={isRegistering}
                         onSubmit={() => registerBulk()}
+                        cashChoice={cashChoice}
                     />
                 </div>
             </div>

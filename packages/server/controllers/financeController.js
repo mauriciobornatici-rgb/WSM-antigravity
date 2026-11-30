@@ -29,6 +29,10 @@ export const getOpenShift = catchAsync(async (req, res) => {
 export const openShift = catchAsync(async (req, res) => {
     const result = await cashRegisterService.openShift(req.params.id, {
         openingBalance: req.body.opening_balance,
+        differenceLimit: req.body.difference_limit ?? null,
+        confirmDifference: req.body.confirm_difference === true,
+        withdrawnToTreasury: req.body.withdrawn_to_treasury || 0,
+        floatFromTreasury: req.body.float_from_treasury || 0,
         // The actor is always the authenticated user; a client-supplied opened_by is ignored.
         openedBy: req.user?.id || null,
         // ADR-035: opening with another amount than the close before counted, above the limit.
@@ -64,6 +68,8 @@ export const addShiftPayment = catchAsync(async (req, res) => {
         amount,
         type,
         userId: req.user?.id || null,
+        // ADR-037: a loose income or expense above the limit of the shift.
+        canApproveDifference: canSuperviseCash(req.user),
         ipAddress: getRequestIp(req)
     });
     res.json(result);
@@ -78,6 +84,7 @@ export const createCashTransaction = catchAsync(async (req, res) => {
         reason,
         notes,
         userId: req.user?.id || null,
+        canApproveDifference: canSuperviseCash(req.user),
         ipAddress: getRequestIp(req)
     });
     res.json(result);

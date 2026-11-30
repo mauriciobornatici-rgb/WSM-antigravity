@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 
-import { closePool, pool } from './helpers/qaDb.js';
+import { closePool, closeRegister, pool, seedOpenRegister } from './helpers/qaDb.js';
 import salesService from '../services/sales.service.js';
 import clientService from '../services/client.service.js';
 
@@ -33,7 +33,10 @@ async function netOf(invoiceId, accountCode) {
     return Math.round(Number(row.net) * 100) / 100;
 }
 
-test('ADR-022: an invoice ARCA rejected is annulled and issued again to the right customer, money untouched', async () => {
+test('ADR-022: an invoice ARCA rejected is annulled and issued again to the right customer, money untouched', async (t) => {
+    // ADR-037: the cash collected with the invoice needs an open register of its own.
+    const register = await seedOpenRegister();
+    t.after(() => closeRegister(register));
     const anonymousBuyer = await seedClient({ condition: 'tc_ConsFinal' });
     const company = await seedClient({ condition: 'tc_RespInscripto', taxId: `30${String(Date.now()).slice(-9)}` });
     const invoice = await salesService.createManualInvoice({
@@ -42,6 +45,7 @@ test('ADR-022: an invoice ARCA rejected is annulled and issued again to the righ
         point_of_sale: 97,
         items: [{ description: 'Pelota QA', quantity: 1, unit_price: 1000, vat_rate: 21 }],
         payments: [{ method: 'cash', amount: 500 }],
+        cash_register_id: register.registerId,
     }, null);
     await pool.query("UPDATE invoices SET arca_last_error = '(10243) Condición IVA del receptor inválida' WHERE id = ?", [invoice.id]);
     const [[balanceBefore]] = await pool.query('SELECT current_account_balance AS b FROM clients WHERE id = ?', [anonymousBuyer]);
@@ -144,12 +148,15 @@ test('ADR-022: an invoice of an order is reissued and the order points to the ne
     assert.equal(oldValues.order_id, orderId, 'the order of the annulled invoice stays in the audit');
 });
 
-test('AUD-011: the 5-day window counts from the original sale, also after reissuing again', async () => {
+test('AUD-011: the 5-day window counts from the original sale, also after reissuing again', async (t) => {
+    const register = await seedOpenRegister();
+    t.after(() => closeRegister(register));
     const buyer = await seedClient({ condition: 'tc_ConsFinal' });
     const first = await salesService.createManualInvoice({
         client_id: buyer, invoice_type: 'B', point_of_sale: 97,
         items: [{ description: 'Botella QA', quantity: 1, unit_price: 50, vat_rate: 21 }],
         payments: [{ method: 'cash', amount: 60.5 }],
+        cash_register_id: register.registerId,
     }, null);
     await pool.query('UPDATE invoices SET issue_date = NOW() - INTERVAL 4 DAY WHERE id = ?', [first.id]);
     const second = await salesService.reissueInvoice(first.id, { invoice_type: 'TK' }, null);
@@ -239,13 +246,16 @@ test('AUD-013: a cheque that also paid another invoice of the previous customer 
     assert.ok(events.some(({ notes }) => /también pagó otras facturas: sigue a nombre del cliente anterior/.test(notes)));
 });
 
-test('AUD-013: a manual reversal of the sale entry racing the reissue: reversed once, the reissue completes', async () => {
+test('AUD-013: a manual reversal of the sale entry racing the reissue: reversed once, the reissue completes', async (t) => {
+    const register = await seedOpenRegister();
+    t.after(() => closeRegister(register));
     const accountingService = (await import('../services/accounting.service.js')).default;
     const buyer = await seedClient({ condition: 'tc_ConsFinal' });
     const invoice = await salesService.createManualInvoice({
         client_id: buyer, invoice_type: 'B', point_of_sale: 97,
         items: [{ description: 'Short QA', quantity: 1, unit_price: 300, vat_rate: 21 }],
         payments: [{ method: 'cash', amount: 363 }],
+        cash_register_id: register.registerId,
     }, null);
     const [[sale]] = await pool.query(
         `SELECT je.id FROM journal_entries je JOIN journal_entry_lines jel ON jel.journal_entry_id = je.id

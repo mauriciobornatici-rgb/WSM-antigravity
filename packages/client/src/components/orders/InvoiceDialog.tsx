@@ -14,6 +14,8 @@ import type { Order } from "@/types"
 import type { InvoiceType } from "@/types/orders"
 import { suggestedInvoiceLetter, taxConditionName } from "@/lib/taxConditions"
 import { ClientTaxConditionNotice } from "@/components/clients/ClientTaxConditionNotice"
+import { CashRegisterChoice } from "@/components/cash/CashRegisterChoice"
+import { useCashRegisterChoice } from "@/components/cash/useCashRegisterChoice"
 
 interface InvoiceDialogProps {
     open: boolean
@@ -107,6 +109,11 @@ export function InvoiceDialog({ open, onOpenChange, order, onInvoiceCreated }: I
     })
 
     const invoiceTotalAmount = order ? getInvoiceTotal(order) : 0
+    // A counter sale already left its cash in its shift: the server does not add it twice.
+    const plannedCash = order?.external_source === "pos"
+        ? 0
+        : (order?.payments ?? []).filter((payment) => payment.method === "cash").reduce((sum, payment) => sum + Number(payment.amount || 0), 0)
+    const cashChoice = useCashRegisterChoice(open && plannedCash > 0)
 
     async function submitInvoice() {
         if (!order) return
@@ -115,6 +122,7 @@ export function InvoiceDialog({ open, onOpenChange, order, onInvoiceCreated }: I
                 orderId: order.id,
                 payload: {
                     invoice_type: invoiceType,
+                    ...(cashChoice.cashRegisterId ? { cash_register_id: cashChoice.cashRegisterId } : {}),
                 },
             })
             toast.success("Factura creada")
@@ -132,7 +140,7 @@ export function InvoiceDialog({ open, onOpenChange, order, onInvoiceCreated }: I
             <DialogContent className="w-[95vw] max-h-[92vh] overflow-y-auto sm:max-w-2xl">
                 <DialogHeader>
                     <DialogTitle>Facturar pedido</DialogTitle>
-                    <DialogDescription>Emite la factura y deja el saldo pendiente para cobrar luego.</DialogDescription>
+                    <DialogDescription>Emite la factura con los pagos del pedido y deja el saldo pendiente para cobrar después.</DialogDescription>
                 </DialogHeader>
                 <div className="space-y-4">
                     <div className="flex flex-col gap-1 rounded-md border bg-muted/20 p-2.5 text-xs sm:flex-row sm:items-center sm:justify-between">
@@ -264,8 +272,16 @@ export function InvoiceDialog({ open, onOpenChange, order, onInvoiceCreated }: I
                                 {formatMoney(invoiceTotalAmount)}
                             </strong>
                         </div>
+                        {plannedCash > 0 ? (
+                            <div className="space-y-2 border-t pt-2">
+                                <p className="text-xs text-muted-foreground">
+                                    El pedido se cargó con {formatMoney(plannedCash)} en efectivo: al facturar se registra ese cobro.
+                                </p>
+                                <CashRegisterChoice choice={cashChoice} id="order-invoice-register" />
+                            </div>
+                        ) : null}
                         <p className="border-t pt-2 text-xs text-muted-foreground">
-                            No se registra cobro en este paso. La factura se emite y el cobro se registra en <strong>Cobranzas</strong> (Caja/Efectivo, Tarjeta, Transferencia o Cta Cte).
+                            Al facturar se registran los pagos cargados con el pedido. Lo que quede pendiente se cobra después en <strong>Cobranzas</strong>.
                         </p>
                     </div>
                 </div>
@@ -277,7 +293,7 @@ export function InvoiceDialog({ open, onOpenChange, order, onInvoiceCreated }: I
                         type="button"
                         onClick={() => void submitInvoice()}
                         aria-describedby={invoiceCuitError ? "order-invoice-cuit-error" : undefined}
-                        disabled={createInvoiceMutation.isPending || invoiceCuitError}
+                        disabled={createInvoiceMutation.isPending || invoiceCuitError || cashChoice.blocked}
                     >
                         {createInvoiceMutation.isPending ? "Facturando..." : "Emitir factura"}
                     </Button>

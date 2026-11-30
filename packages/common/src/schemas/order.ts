@@ -117,6 +117,8 @@ export const orderShippingChargeSchema = z.object({
 
 export const invoicePaymentSchema = z.object({
   payments: z.array(orderPaymentLineSchema).min(1),
+  // ADR-037: the register the cash enters when more than one is open.
+  cash_register_id: optionalUuidSchema,
   notes: z.string().nullable().optional(),
 });
 
@@ -125,6 +127,8 @@ export const pickupOrderCheckoutSchema = z.object({
   recipient_dni: z.string().nullable().optional(),
   delivery_notes: z.string().nullable().optional(),
   shift_id: optionalUuidSchema,
+  // ADR-037: the register the cash enters when more than one is open.
+  cash_register_id: optionalUuidSchema,
   invoice_type: z.enum(['A', 'B', 'C', 'TK']).optional(),
   point_of_sale: z.coerce.number().int().positive().optional(),
   payments: z.array(orderPaymentLineSchema).optional(),

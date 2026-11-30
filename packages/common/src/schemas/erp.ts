@@ -117,6 +117,8 @@ export const orderInvoiceSchema = z.object({
       amount: z.coerce.number().positive(),
     })
   ).min(1).optional(),
+  // ADR-037: the register the cash enters when more than one is open.
+  cash_register_id: optionalUuidSchema,
   notes: z.string().nullable().optional(),
 });
 
@@ -417,6 +419,8 @@ export const manualInvoiceItemSchema = z.object({
 
 export const manualInvoiceSchema = z.object({
   client_id: optionalUuidSchema,
+  // ADR-037: the register the cash enters when more than one is open.
+  cash_register_id: optionalUuidSchema,
   customer_name: z.string().nullable().optional(),
   invoice_type: z.enum(['A', 'B', 'C', 'TK']).optional(),
   point_of_sale: z.coerce.number().int().min(1).optional(),
@@ -669,7 +673,14 @@ export const cardSettlementSchema = z.object({
 });
 
 export const cashShiftOpenSchema = z.object({
-  opening_balance: z.coerce.number().min(0),
+  opening_balance: z.coerce.number().min(0).max(999999999.99),
+  // ADR-036: the limit for a cash difference during this shift. Without it, the one in force.
+  difference_limit: z.coerce.number().min(0).max(999999999.99).multipleOf(0.01).optional(),
+  // AUD-021: the count differs from the close before and whoever opens has seen it and confirms.
+  confirm_difference: z.boolean().optional(),
+  // ADR-037: cash that moved with the register closed, declared by a supervisor when it opens.
+  withdrawn_to_treasury: z.coerce.number().min(0).max(999999999.99).multipleOf(0.01).optional(),
+  float_from_treasury: z.coerce.number().min(0).max(999999999.99).multipleOf(0.01).optional(),
   opened_by: optionalUuidSchema,
 });
 

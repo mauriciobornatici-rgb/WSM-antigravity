@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogD
 import { Landmark, Lock, Unlock, History, DollarSign, AlertTriangle, CheckCircle2, Calculator, Banknote } from "lucide-react";
 import { toast } from "sonner";
 import { Label } from "@/components/ui/label";
-import { showErrorToast } from "@/lib/errorHandling";
+import { getErrorMessage, showErrorToast } from "@/lib/errorHandling";
 import { formatMoney } from "@/lib/formatters";
 import type { CashRegister, CashShiftSummary, ShiftCloseInput, ShiftOpenInput } from "@/types/api";
 import { ZReportDialog } from "@/components/cash/ZReportDialog";
@@ -22,6 +22,9 @@ export default function CashManagementPage() {
     const { user } = useAuth();
     // "Caja 2" (treasury) is managed by whoever manages accounting (ADR-015).
     const canManageTreasury = hasPermission(user?.role, PERMISSIONS.ACCOUNTING_MANAGE);
+    // ADR-036: el tope de diferencia lo cambia un gerente, un administrador o quien lleva la contabilidad.
+    const [openingWarning, setOpeningWarning] = useState("");
+    const canSetDifferenceLimit = hasPermission(user?.role, PERMISSIONS.RETURNS_APPROVE) || hasPermission(user?.role, PERMISSIONS.ACCOUNTING_MANAGE);
     const [registers, setRegisters] = useState<CashRegister[]>([]);
     const [loading, setLoading] = useState(true);
     const [selectedRegister, setSelectedRegister] = useState<CashRegister | null>(null);
@@ -89,12 +92,20 @@ export default function CashManagementPage() {
         if (!selectedRegister || submitting) return;
         setSubmitting(true);
         try {
-            await api.openShift(selectedRegister.id, openShiftData);
+            // AUD-021: el conteo es a ciegas. Si difiere del último cierre, el servidor lo dice y
+            // recién con esa diferencia a la vista se confirma (segundo intento).
+            await api.openShift(selectedRegister.id, { ...openShiftData, ...(openingWarning ? { confirm_difference: true } : {}) });
             toast.success("Caja abierta exitosamente");
             setIsOpening(false);
+            setOpeningWarning("");
             void loadRegisters();
         } catch (error) {
-            showErrorToast("Error al abrir caja", error);
+            const body = (error as { body?: { error?: string } } | null)?.body;
+            if (body?.error === "opening_difference_unconfirmed") {
+                setOpeningWarning(getErrorMessage(error, "Lo que contaste difiere del último cierre."));
+            } else {
+                showErrorToast("Error al abrir caja", error);
+            }
         } finally {
             setSubmitting(false);
         }
@@ -183,7 +194,7 @@ export default function CashManagementPage() {
                                             <Lock className="mr-2 h-4 w-4" /> Cerrar Caja / Arqueo
                                         </Button>
                                     ) : (
-                                        <Button className="w-full bg-primary hover:bg-primary/90 text-primary-foreground font-medium shadow-sm" onClick={() => { setSelectedRegister(reg); setIsOpening(true); }}>
+                                        <Button className="w-full bg-primary hover:bg-primary/90 text-primary-foreground font-medium shadow-sm" onClick={() => { setSelectedRegister(reg); setOpenShiftData({ opening_balance: 0, difference_limit: Number(reg.current_difference_limit ?? 0) }); setOpeningWarning(""); setIsOpening(true); }}>
                                             <Unlock className="mr-2 h-4 w-4" /> Abrir Caja
                                         </Button>
                                     )}
@@ -201,11 +212,11 @@ export default function CashManagementPage() {
                 <DialogContent className="w-[95vw] max-h-[92vh] overflow-y-auto sm:max-w-md bg-card text-card-foreground border-border">
                     <DialogHeader>
                         <DialogTitle>Abrir Turno de Caja</DialogTitle>
-                        <DialogDescription>Ingrese el monto inicial de efectivo disponible en la caja.</DialogDescription>
+                        <DialogDescription>Contá el efectivo que hay en la caja e ingresá ese importe.</DialogDescription>
                     </DialogHeader>
                     <div className="grid gap-4 py-4">
                         <div className="space-y-2">
-                            <Label htmlFor="opening_balance">Monto Inicial (Base de Caja)</Label>
+                            <Label htmlFor="opening_balance">Efectivo en la caja al abrir</Label>
                             <div className="relative">
                                 <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                                 <Input
@@ -214,15 +225,81 @@ export default function CashManagementPage() {
                                     min="0"
                                     className="pl-9 h-12 text-xl font-bold font-mono bg-background border-input text-foreground"
                                     value={openShiftData.opening_balance}
-                                    onChange={(e) => setOpenShiftData({ ...openShiftData, opening_balance: Number(e.target.value) })}
+                                    aria-describedby="opening-balance-help"
+                                    onChange={(e) => { setOpenShiftData({ ...openShiftData, opening_balance: Number(e.target.value) }); setOpeningWarning(""); }}
                                 />
                             </div>
+                            <div id="opening-balance-help" className="space-y-2 text-sm">
+                                <p className="text-muted-foreground">Contá los billetes y monedas antes de escribir el importe.</p>
+                                {openingWarning ? (
+                                    <p role="alert" className="rounded-md border border-amber-500/50 bg-amber-500/5 p-3">
+                                        {openingWarning} Si esa plata se retiró a propósito, avisale a quien lleva la contabilidad antes de confirmar.
+                                    </p>
+                                ) : null}
+                            </div>
                         </div>
+                    </div>
+                    {/* ADR-037: la plata que se movió con la caja cerrada se declara al abrir, no queda como faltante. */}
+                    {canSetDifferenceLimit ? (
+                        <fieldset className="space-y-3 rounded-md border p-3">
+                            <legend className="px-1 text-sm font-medium">Movimientos con Caja 2 hechos con la caja cerrada</legend>
+                            <div className="grid gap-3 sm:grid-cols-2">
+                                <div className="space-y-1">
+                                    <Label htmlFor="withdrawn_to_treasury">Retirado a Caja 2 después del cierre</Label>
+                                    <Input
+                                        id="withdrawn_to_treasury"
+                                        type="number"
+                                        min="0"
+                                        step="0.01"
+                                        className="h-11 font-mono bg-background border-input text-foreground"
+                                        value={openShiftData.withdrawn_to_treasury ?? 0}
+                                        onChange={(e) => { setOpenShiftData({ ...openShiftData, withdrawn_to_treasury: Number(e.target.value) }); setOpeningWarning(""); }}
+                                    />
+                                </div>
+                                <div className="space-y-1">
+                                    <Label htmlFor="float_from_treasury">Cambio traído desde Caja 2</Label>
+                                    <Input
+                                        id="float_from_treasury"
+                                        type="number"
+                                        min="0"
+                                        step="0.01"
+                                        className="h-11 font-mono bg-background border-input text-foreground"
+                                        value={openShiftData.float_from_treasury ?? 0}
+                                        onChange={(e) => { setOpenShiftData({ ...openShiftData, float_from_treasury: Number(e.target.value) }); setOpeningWarning(""); }}
+                                    />
+                                </div>
+                            </div>
+                            <p className="text-sm text-muted-foreground">
+                                Si después del último cierre se llevó plata a Caja 2, o se trajo cambio desde ahí, cargalo acá: queda como traspaso y no como faltante o sobrante. Dejalo en cero si no hubo.
+                            </p>
+                        </fieldset>
+                    ) : null}
+                    {/* ADR-036: el tope de diferencia se fija al abrir y vale para este turno. */}
+                    <div className="space-y-2 pb-4">
+                        <Label htmlFor="difference_limit">Tope de diferencia de caja</Label>
+                        <div className="relative">
+                            <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                            <Input
+                                id="difference_limit"
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                className="pl-9 h-11 font-mono bg-background border-input text-foreground"
+                                value={openShiftData.difference_limit ?? 0}
+                                disabled={!canSetDifferenceLimit}
+                                aria-describedby="difference-limit-help"
+                                onChange={(e) => setOpenShiftData({ ...openShiftData, difference_limit: Number(e.target.value) })}
+                            />
+                        </div>
+                        <p id="difference-limit-help" className="text-sm text-muted-foreground">
+                            Si al abrir o al cerrar este turno la diferencia supera este importe, lo tiene que hacer un gerente, un administrador o quien lleva la contabilidad.
+                            {canSetDifferenceLimit ? " Viene con el último tope usado: cambialo si cambió la política." : " Es el tope vigente: lo cambia un gerente, un administrador o quien lleva la contabilidad."}
+                        </p>
                     </div>
                     <DialogFooter className="flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                         <Button variant="outline" onClick={() => setIsOpening(false)} className="border-border">Cancelar</Button>
                         <Button disabled={submitting} className="bg-primary text-primary-foreground hover:bg-primary/90" onClick={() => void handleOpenShift()}>
-                            {submitting ? "Abriendo..." : "Confirmar Apertura"}
+                            {submitting ? "Abriendo…" : openingWarning ? "Conté bien: abrir con esa diferencia" : "Confirmar apertura"}
                         </Button>
                     </DialogFooter>
                 </DialogContent>

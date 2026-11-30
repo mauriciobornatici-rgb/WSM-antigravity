@@ -99,7 +99,7 @@ export function RefundReturnDialog({ row, onClose }: { row: ClientReturnRow | nu
             return
         }
         if (method === "cash" && !registerId) {
-            setError(openRegisters.length === 0 ? "No hay ninguna caja abierta: abrí una en Punto de Venta." : "Elegí de qué caja sale el efectivo.")
+            setError(openRegisters.length === 0 ? "No hay ninguna caja abierta: abrí una en Gestión de caja." : "Elegí de qué caja sale el efectivo.")
             return
         }
         if (method === "transfer" && reference.trim().length === 0) {

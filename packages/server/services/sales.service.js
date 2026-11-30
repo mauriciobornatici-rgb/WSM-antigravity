@@ -12,6 +12,8 @@ import stockLedger from '../domains/inventory/StockLedger.js';
 import inventoryValuation, { isValuedLocation } from '../domains/inventory/InventoryValuation.js';
 import { grossLineAmounts, lineAmounts } from '../utils/vatMath.js';
 import { businessError } from '../utils/businessError.js';
+import { isDrawerCash } from '../utils/paymentAccounts.js';
+import { lockDrawerShiftFirst } from './cashShift.service.js';
 import { CLIENT_TAX_CONDITIONS } from '@wsm/common';
 import shipmentService from '../domains/shipping/ShipmentService.js';
 
@@ -1214,11 +1216,30 @@ class SalesService extends BaseService {
         }
     }
 
-    async createInvoice(orderId, invoiceData, userId, existingConnection = null, { checkReceiverCondition = true } = {}) {
+    // The shift is locked before the order and the numbering (AUD-022) when the invoice will
+    // collect cash: its own payments, or the ones planned with the order.
+    async _lockShiftForInvoiceCash(connection, orderId, invoiceData) {
+        const explicit = Array.isArray(invoiceData?.payments) ? invoiceData.payments : [];
+        let cash = explicit.some((payment) => isDrawerCash(payment?.method));
+        if (explicit.length === 0 && orderId) {
+            const [planned] = await connection.query(
+                "SELECT 1 FROM order_payments WHERE order_id = ? AND payment_method = 'cash' LIMIT 1",
+                [orderId]
+            );
+            cash = planned.length > 0;
+        }
+        if (cash) await lockDrawerShiftFirst(connection, invoiceData?.cash_register_id || null);
+    }
+
+    // cashInShift: the caller already put the cash of these payments in a shift (POS, pickup).
+    async createInvoice(orderId, invoiceData, userId, existingConnection = null, { checkReceiverCondition = true, cashInShift = false } = {}) {
         const connection = existingConnection || await pool.getConnection();
         const isExternalTx = Boolean(existingConnection);
         try {
-            if (!isExternalTx) await connection.beginTransaction();
+            if (!isExternalTx) {
+                await connection.beginTransaction();
+                if (!cashInShift) await this._lockShiftForInvoiceCash(connection, orderId, invoiceData);
+            }
 
             const [orders] = await connection.query('SELECT * FROM orders WHERE id = ? FOR UPDATE', [orderId]);
             if (orders.length === 0) throw businessError(404, { error: 'order_not_found', message: 'Pedido no encontrado.' });
@@ -1363,8 +1384,10 @@ class SalesService extends BaseService {
                     amount: Number(payment.amount || 0),
                     ...(payment.check_payload ? { check: typeof payment.check_payload === 'string' ? JSON.parse(payment.check_payload) : payment.check_payload } : {})
                 }));
+            // The part left on account is not a payment (it used to be posted as cash collected,
+            // leaving the invoice paid and no debt for the customer).
             const paymentSource = Array.isArray(invoiceData.payments) && invoiceData.payments.length > 0
-                ? invoiceData.payments
+                ? invoiceData.payments.filter((payment) => payment?.method !== 'credit_account')
                 : plannedPayments;
             const hasExplicitPayments = paymentSource.length > 0;
             const paymentData = hasExplicitPayments
@@ -1448,7 +1471,11 @@ class SalesService extends BaseService {
                 clientId: client.client_id,
                 invoiceLabel,
                 payments: paymentData.payments,
-                userId
+                userId,
+                // ADR-037: cash collected with the invoice enters the open shift, once.
+                cashInShift,
+                cashRegisterId: invoiceData.cash_register_id || null,
+                orderId
             });
 
             const totalPaidAmount = this._roundMoney(anticipatedAmount + paymentData.paidAmount);
@@ -1546,6 +1573,8 @@ class SalesService extends BaseService {
         const connection = await pool.getConnection();
         try {
             await connection.beginTransaction();
+
+            await this._lockShiftForInvoiceCash(connection, invoiceData.order_id || null, invoiceData);
 
             if (invoiceData.order_id) {
                 const [orders] = await connection.query(
@@ -1698,7 +1727,9 @@ class SalesService extends BaseService {
                 clientId: client.client_id,
                 invoiceLabel,
                 payments: paymentData.payments,
-                userId
+                userId,
+                cashRegisterId: invoiceData.cash_register_id || null,
+                orderId: invoiceData.order_id || null
             });
 
             const totalPaidAmount = this._roundMoney(anticipatedAmount + paymentData.paidAmount);

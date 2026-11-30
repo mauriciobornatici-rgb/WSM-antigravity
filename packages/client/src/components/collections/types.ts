@@ -17,11 +17,10 @@ export type CheckPortfolioFilter = "all" | "open" | "due_soon" | "overdue" | "cl
 
 export const PAYMENT_METHOD_OPTIONS: Array<{ value: PaymentLine["method"]; label: string }> = [
     { value: "cash", label: "Efectivo" },
-    { value: "debit_card", label: "Tarjeta debito" },
-    { value: "credit_card", label: "Tarjeta credito" },
+    { value: "debit_card", label: "Tarjeta débito" },
+    { value: "credit_card", label: "Tarjeta crédito" },
     { value: "transfer", label: "Transferencia" },
     { value: "qr", label: "QR" },
-    { value: "credit_account", label: "Cuenta corriente" },
     { value: "card", label: "Tarjeta" },
     { value: "check", label: "Cheque" },
 ];
