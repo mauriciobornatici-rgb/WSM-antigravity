@@ -82,7 +82,14 @@ Este registro documenta las decisiones estructurales y de arquitectura que condi
 
 ### ADR-037 — Decisiones del usuario sobre AUD-021: la caja entre turnos y el tope (usuario, 2026-11-29)
 - **Plata que se mueve con la caja cerrada ("ok"):** al abrir se declara lo retirado a Caja 2 después del cierre y el cambio traído desde Caja 2. Se asienta como traspaso (Caja ↔ Caja 2) y queda fuera de la diferencia. Lo declara quien puede aprobar diferencias, no el cajero: Caja 2 no se cuenta, y quien lo declara le pasa a Caja 2 lo que falte.
-- **Cobros en efectivo dentro del turno ("ok"):** todo cobro en efectivo exige una caja abierta y deja su línea en el turno. Estado: ver el avance en `TASKS.md`.
+- **Cobros en efectivo dentro del turno ("ok"):** todo cobro en efectivo exige una caja abierta y deja su línea en el turno. Implementado (AUD-022):
+  - Cobro de una factura, cobranza de varias y cobro de una venta a cuenta: una línea `collection` por documento, sin pedido.
+  - Factura de un pedido con pagos en efectivo: una línea `sale` del pedido, menos el efectivo que ese pedido ya dejó en turnos (una venta de mostrador facturada después no entra dos veces).
+  - Punto de venta y retiro de pedido: como antes, en el turno del cajero. Al retirar sin detallar pagos, el turno recibe los mismos pagos previstos que asienta la factura.
+  - Con una sola caja abierta se usa esa. Con más de una hay que indicarla (`cash_register_id`). Sin ninguna, el cobro se rechaza entero.
+  - **"Cuenta corriente" no es un medio de cobro.** La parte de una venta que queda a cuenta ya no se asienta como efectivo cobrado: queda como deuda del cliente y la factura queda parcial o pendiente. Los cobros la rechazan, igual que un medio desconocido.
+  - Orden de bloqueos: todo movimiento de efectivo toma el turno primero, como el punto de venta.
+  - Retirar un pedido ya facturado enviando pagos se rechaza (409): antes el dinero entraba al turno sin cobro detrás.
 - **El gerente opera la caja ("si"):** el rol gerente recibe `cash.manage`. Abre, cierra y acepta diferencias sobre el tope.
 - **El tope según las buenas prácticas ("lo que se acostumbre en las buenas y mejores prácticas de la administración"):** elección del coordinador con ese mandato.
   - Tolerancia por conteo y **acumulada por caja y por día**: lo que ya faltó o sobró hoy suma, así un faltante no se reparte en varios turnos.

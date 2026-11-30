@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import pool from '../../config/db.js';
 import auditService from '../../services/audit.service.js';
 import salesService from '../../services/sales.service.js';
-import { calculateShiftExpectedBalance } from '../../services/cashShift.service.js';
+import { recordShiftSalePayments } from '../../services/cashShift.service.js';
 import { resolvePriceOverrides, resolveUnitPrice } from './CreateOrderUseCase.js';
 import defaultStockLedger from '../inventory/StockLedger.js';
 import defaultValuation from '../inventory/InventoryValuation.js';
@@ -13,7 +13,7 @@ export class PickupOrderCheckoutUseCase {
         this.pool = dependencies.pool || pool;
         this.auditService = dependencies.auditService || auditService;
         this.salesService = dependencies.salesService || salesService;
-        this.calculateShiftExpectedBalance = dependencies.calculateShiftExpectedBalance || calculateShiftExpectedBalance;
+        this.recordShiftSalePayments = dependencies.recordShiftSalePayments || recordShiftSalePayments;
         this.stockLedger = dependencies.stockLedger || defaultStockLedger;
         this.valuation = dependencies.valuation || defaultValuation;
     }
@@ -39,6 +39,21 @@ export class PickupOrderCheckoutUseCase {
 
         try {
             await connection.beginTransaction();
+
+            // The shift is locked before the order, as the POS checkout and the collections do (AUD-022).
+            if (payload.shift_id !== undefined && payload.shift_id !== null) {
+                const [shifts] = await connection.query(
+                    'SELECT id, status FROM cash_shifts WHERE id = ? FOR UPDATE',
+                    [payload.shift_id]
+                );
+                if (shifts.length === 0 || String(shifts[0].status || '').trim().toLowerCase() !== 'open') {
+                    throw this._buildBusinessError(
+                        'El turno de caja no existe o no está abierto.',
+                        'CASH_SHIFT_NOT_OPEN',
+                        409
+                    );
+                }
+            }
 
             const [orders] = await connection.query(
                 'SELECT * FROM orders WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
@@ -74,20 +89,6 @@ export class PickupOrderCheckoutUseCase {
                     `El pedido no está listo para entrega (estado actual: ${order.status}). Debe estar preparado por almacén.`,
                     'ORDER_NOT_READY_FOR_PICKUP'
                 );
-            }
-
-            if (payload.shift_id !== undefined && payload.shift_id !== null) {
-                const [shifts] = await connection.query(
-                    'SELECT id, status FROM cash_shifts WHERE id = ? FOR UPDATE',
-                    [payload.shift_id]
-                );
-                if (shifts.length === 0 || String(shifts[0].status || '').trim().toLowerCase() !== 'open') {
-                    throw this._buildBusinessError(
-                        'El turno de caja no existe o no está abierto.',
-                        'CASH_SHIFT_NOT_OPEN',
-                        409
-                    );
-                }
             }
 
             // 1. Process extra items if added at POS counter
@@ -208,15 +209,40 @@ export class PickupOrderCheckoutUseCase {
             }
 
             // 3. Issue invoice (if not already issued)
+            const withShift = payload.shift_id !== undefined && payload.shift_id !== null;
+            let payments = (Array.isArray(payload.payments) ? payload.payments : [])
+                .filter((payment) => Number(payment?.amount || 0) > 0)
+                .map((payment) => ({ ...payment, method: payment.method || 'cash' }));
             let invoice = null;
             if (!order.invoice_id) {
+                if (payments.length === 0) {
+                    // No payments detailed: the invoice posts the ones planned with the order, so
+                    // the shift gets those same ones (it used to get nothing).
+                    const [planned] = await connection.query(
+                        'SELECT payment_method AS method, amount FROM order_payments WHERE order_id = ? ORDER BY created_at ASC',
+                        [orderId]
+                    );
+                    payments = planned.map((payment) => ({ method: payment.method, amount: Number(payment.amount || 0) }));
+                }
                 invoice = await this.salesService.createInvoice(orderId, {
                     invoice_type: payload.invoice_type || 'B',
                     point_of_sale: payload.point_of_sale,
                     payments: payload.payments || [],
-                    notes: payload.notes || deliveryNotes
-                }, userId, connection);
+                    notes: payload.notes || deliveryNotes,
+                    cash_register_id: payload.cash_register_id || null
+                    // ADR-037: with a shift, the payments are recorded there below. Without one, the
+                    // invoice puts the cash in the open register itself.
+                }, userId, connection, { cashInShift: withShift });
             } else {
+                if (payments.length > 0) {
+                    // An invoice already issued is collected as any other: here the money entered
+                    // the shift with no collection behind it.
+                    throw this._buildBusinessError(
+                        'El pedido ya está facturado: registrá el cobro desde Cobranzas y entregalo sin pagos.',
+                        'ORDER_ALREADY_INVOICED',
+                        409
+                    );
+                }
                 const [invRows] = await connection.query(`
                     SELECT i.*, c.tax_id AS client_tax_id, c.address AS client_address
                     FROM invoices i
@@ -237,43 +263,17 @@ export class PickupOrderCheckoutUseCase {
             }
 
             // 4. Register payments in cashier's active shift (if shift_id provided)
-            if (payload.shift_id !== undefined && payload.shift_id !== null) {
-                const shiftId = payload.shift_id;
-                const payments = Array.isArray(payload.payments) ? payload.payments : [];
-
-                for (const payment of payments) {
-                    const amount = Number(payment.amount || 0);
-                    if (amount <= 0) continue;
-                    const method = payment.method || 'cash';
-                    const shiftPaymentId = crypto.randomUUID();
-
-                    await connection.query(
-                        `INSERT INTO shift_payments (id, shift_id, order_id, payment_method, amount, type)
-                         VALUES (?, ?, ?, ?, ?, 'sale')
-                         ON DUPLICATE KEY UPDATE amount = amount + VALUES(amount)`,
-                        [shiftPaymentId, shiftId, orderId, method, amount]
-                    );
-
+            if (withShift && payments.length > 0) {
+                const recorded = await this.recordShiftSalePayments(connection, { shiftId: payload.shift_id, orderId, payments });
+                if (recorded.inserted.length > 0) {
                     await this.auditService.log({
                         user_id: userId,
                         action: 'ADD_SHIFT_PAYMENT',
-                        entity_type: 'shift_payment',
-                        entity_id: shiftPaymentId,
-                        new_values: {
-                            shift_id: shiftId,
-                            order_id: orderId,
-                            payment_method: method,
-                            amount,
-                            type: 'sale'
-                        }
+                        entity_type: 'cash_shift',
+                        entity_id: payload.shift_id,
+                        new_values: { order_id: orderId, type: 'sale', payments: recorded.inserted }
                     }, connection);
                 }
-
-                const shiftSummary = await this.calculateShiftExpectedBalance(connection, shiftId);
-                await connection.query(
-                    'UPDATE cash_shifts SET expected_balance = ? WHERE id = ?',
-                    [shiftSummary.expected_balance, shiftId]
-                );
             }
 
             const [updatedOrders] = await connection.query('SELECT * FROM orders WHERE id = ?', [orderId]);

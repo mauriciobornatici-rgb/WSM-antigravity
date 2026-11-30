@@ -48,7 +48,7 @@ describe("Reintegro de una devolución", () => {
     it("sin caja abierta no reintegra en efectivo y lo dice junto al formulario", async () => {
         renderDialog();
         fireEvent.click(await screen.findByRole("button", { name: /Reintegrar/ }));
-        expect(await screen.findByRole("alert")).toHaveProperty("textContent", "No hay ninguna caja abierta: abrí una en Punto de Venta.");
+        expect(await screen.findByRole("alert")).toHaveProperty("textContent", "No hay ninguna caja abierta: abrí una en Gestión de caja.");
         expect(apiState.refundClientReturn).not.toHaveBeenCalled();
     });
 

@@ -42,6 +42,24 @@ export async function seedClientWithInvoice({ total = 1210, vat = 210, type = 'A
     return { clientId, invoiceId };
 }
 
+/**
+ * An open register with an open shift holding `cash` (ADR-037: cash collections need one).
+ * QA keeps several registers open, so pass its `registerId` as `cash_register_id`, and
+ * close it with closeRegister when the test ends.
+ */
+export async function seedOpenRegister(cash = 1000) {
+    const registerId = crypto.randomUUID();
+    const shiftId = crypto.randomUUID();
+    await pool.query("INSERT INTO cash_registers (id, name, status, current_shift_id) VALUES (?, ?, 'open', ?)", [registerId, `Caja QA ${registerId.slice(0, 8)}`, shiftId]);
+    await pool.query("INSERT INTO cash_shifts (id, cash_register_id, opening_balance, expected_balance, status) VALUES (?, ?, ?, ?, 'open')", [shiftId, registerId, cash, cash]);
+    return { registerId, shiftId };
+}
+
+export async function closeRegister({ registerId, shiftId }) {
+    await pool.query("UPDATE cash_shifts SET status = 'closed' WHERE id = ?", [shiftId]);
+    await pool.query("UPDATE cash_registers SET status = 'closed', current_shift_id = NULL WHERE id = ?", [registerId]);
+}
+
 export async function stockOf(productId) {
     const [rows] = await pool.query(
         `SELECT COALESCE(SUM(quantity), 0) AS quantity, COALESCE(SUM(reserved_quantity), 0) AS reserved

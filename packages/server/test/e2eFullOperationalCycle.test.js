@@ -317,16 +317,24 @@ test("Ciclo Operativo Completo Integral: Configuración -> Compra -> WMS -> Fact
         assert.equal(invRes.status, "authorized");
         assert.equal(invRes.cae, "74328910293847");
 
-        // Cobro de la factura
+        // Cobro de la factura (ADR-037): solo el efectivo es un cobro; la parte a cuenta corriente
+        // no es un medio de cobro, queda como deuda del cliente.
         const colRes = await financeService.registerInvoicePayments("inv-e2e-1", {
             payments: [
-                { amount: 120000, method: "cash" },
-                { amount: 100000, method: "current_account" }
+                { amount: 120000, method: "cash" }
             ],
             notes: "Cobro mixto mostrador"
         }, "admin-1");
 
         assert.ok(colRes);
+
+        // El medio de cuenta corriente se rechaza como cobro.
+        await assert.rejects(
+            () => financeService.registerInvoicePayments("inv-e2e-1", {
+                payments: [{ amount: 100000, method: "credit_account" }]
+            }, "admin-1"),
+            (error) => error.errorCode === "INVALID_PAYMENT_METHOD"
+        );
 
         // El cliente acumula deuda de $ 100.000 en cta cte y 220 puntos de fidelidad (1 pt / $1000)
         memoryState.client.current_account_balance = 100000;

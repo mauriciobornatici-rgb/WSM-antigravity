@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { creditNotesService } from '../services/warranties.service.js';
-import { recordDrawerOutflow } from '../services/cashShift.service.js';
+import { recordDrawerOutflow, recordDrawerCollection } from '../services/cashShift.service.js';
 import { formatAfipDate, associatedVoucherMatches } from '../services/afip.service.js';
 import accountingService from '../services/accounting.service.js';
 import auditService from '../services/audit.service.js';
@@ -183,6 +183,61 @@ test('the whole drawer can be paid out, down to zero', async () => {
     const connection = drawerConnection({ inflow: 100 });
     const result = await recordDrawerOutflow(connection, { amount: 100 });
     assert.equal(result.expected_balance, 0);
+});
+
+// ---- cash entering the drawer (ADR-037) ----
+
+function collectionConnection(recorded, sameShiftLine = null) {
+    const connection = drawerConnection({ inflow: 0 });
+    const base = connection.query.bind(connection);
+    connection.query = async (sql, params) => {
+        const statement = String(sql).replace(/\s+/g, ' ').trim();
+        if (statement.startsWith('SELECT COALESCE(SUM(amount), 0) AS recorded FROM shift_payments')) {
+            connection.calls.push({ statement, params });
+            return [[{ recorded }]];
+        }
+        // The order's own cash line in this shift, if any (it adds up instead of a second row).
+        if (statement.startsWith('SELECT id FROM shift_payments WHERE shift_id = ? AND order_id = ?')) {
+            connection.calls.push({ statement, params });
+            return [sameShiftLine ? [{ id: sameShiftLine }] : []];
+        }
+        return base(sql, params);
+    };
+    return connection;
+}
+
+test('a drawer collection with an order already holding that cash in shifts inserts nothing', async () => {
+    for (const recorded of ['100.00', '150.00']) {
+        const connection = collectionConnection(recorded);
+        const result = await recordDrawerCollection(connection, { amount: 100, orderId: 'order-9' });
+        assert.deepEqual(result, { alreadyRecorded: true });
+        assert.equal(connection.calls.some(({ statement }) => statement.startsWith('INSERT')), false);
+    }
+});
+
+test('a drawer collection with an order inserts only the cash not yet recorded, as a sale', async () => {
+    const connection = collectionConnection('40.00');
+    await recordDrawerCollection(connection, { amount: 100, orderId: 'order-9' });
+    const lookup = connection.calls.find(({ statement }) => statement.includes('AS recorded'));
+    assert.deepEqual(lookup.params, ['order-9']);
+    const insert = connection.calls.find(({ statement }) => statement.startsWith('INSERT INTO shift_payments'));
+    assert.deepEqual([insert.params[1], insert.params[2], insert.params[3], insert.params[4]], ['shift-1', 'order-9', 60, 'sale']);
+});
+
+test('a second cash part of an order in the same shift adds to its line and returns that line', async () => {
+    const connection = collectionConnection('40.00', 'line-1');
+    const result = await recordDrawerCollection(connection, { amount: 100, orderId: 'order-9' });
+    assert.equal(result.paymentId, 'line-1');
+    assert.equal(connection.calls.some(({ statement }) => statement.startsWith('INSERT INTO shift_payments')), false);
+    const update = connection.calls.find(({ statement }) => statement.startsWith('UPDATE shift_payments SET amount = amount + ?'));
+    assert.deepEqual(update.params, [60, 'line-1']);
+});
+
+test('a drawer collection without an order is a collection line for the whole amount', async () => {
+    const connection = drawerConnection({ inflow: 0 });
+    await recordDrawerCollection(connection, { amount: 80 });
+    const insert = connection.calls.find(({ statement }) => statement.startsWith('INSERT INTO shift_payments'));
+    assert.deepEqual([insert.params[1], insert.params[2], insert.params[3], insert.params[4]], ['shift-1', null, 80, 'collection']);
 });
 
 // ---- ARCA: recovering a lost credit note response ----

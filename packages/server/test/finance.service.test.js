@@ -94,6 +94,9 @@ test('registerInvoicePayments successfully registers payments, updates invoice/o
         if (sql.includes('SELECT id, status FROM orders')) {
             return [[{ id: 'order-1', status: 'packed' }]];
         }
+        // ADR-037: the cash payment enters the open shift of the indicated register.
+        if (sql.includes('FROM cash_shifts WHERE cash_register_id = ?')) return [[{ id: 'shift-1' }]];
+        if (sql.includes('FROM cash_shifts WHERE id = ?') && sql.includes('FOR UPDATE')) return [[{ id: 'shift-1' }]];
         return [[]];
     });
 
@@ -117,9 +120,15 @@ test('registerInvoicePayments successfully registers payments, updates invoice/o
 
     const result = await financeService.registerInvoicePayments(
         'inv-123',
-        { payments: [{ amount: 200, method: 'cash' }] },
+        { payments: [{ amount: 200, method: 'cash' }], cash_register_id: 'reg-1' },
         'user-1'
     );
+
+    // The cash collection leaves one 'collection' line in the shift of that register.
+    const shiftLines = queryCalls.filter((c) => c.sql.includes('INSERT INTO shift_payments'));
+    assert.equal(shiftLines.length, 1);
+    assert.deepEqual([shiftLines[0].params[1], shiftLines[0].params[3], shiftLines[0].params[4]], ['shift-1', 200, 'collection']);
+    assert.ok(queryCalls.some((c) => c.sql.includes('FROM cash_shifts WHERE cash_register_id = ?') && c.params[0] === 'reg-1'));
 
     assert.deepEqual(result, {
         id: 'inv-123',

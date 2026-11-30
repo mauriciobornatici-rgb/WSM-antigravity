@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 
-import { closePool, pool, saleMovementsOf, seedProduct, stockOf } from './helpers/qaDb.js';
+import { closePool, closeRegister, pool, saleMovementsOf, seedOpenRegister, seedProduct, stockOf } from './helpers/qaDb.js';
 import { CreateOrderUseCase } from '../domains/sales/CreateOrderUseCase.js';
 import salesService from '../services/sales.service.js';
 
@@ -85,7 +85,10 @@ test('an online order cancelled remotely releases its reservation', async () => 
     assert.equal((await saleMovementsOf(productId)).length, 0);
 });
 
-test('paying an invoice does not close an order that has not been delivered', async () => {
+test('paying an invoice does not close an order that has not been delivered', async (t) => {
+    // ADR-037: the cash collected with the invoice needs an open register of its own.
+    const register = await seedOpenRegister();
+    t.after(() => closeRegister(register));
     const productId = await seedProduct({ stock: [{ location: 'QA-A', quantity: 3 }] });
     const order = await createOrder.execute({
         shipping_method: 'delivery',
@@ -98,6 +101,7 @@ test('paying an invoice does not close an order that has not been delivered', as
     await salesService.createInvoice(order.id, {
         invoice_type: 'B', point_of_sale: 99, payment_method: 'cash',
         payments: [{ method: 'cash', amount: 121 }],
+        cash_register_id: register.registerId,
     }, null);
 
     const [[row]] = await pool.query('SELECT status, payment_status, invoice_id FROM orders WHERE id = ?', [order.id]);

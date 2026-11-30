@@ -298,7 +298,7 @@ test('addShiftPayment with an order but no prior payment inserts it (idempotency
     });
     assert.equal(response.status, 200);
     const lookup = tracked.calls.find((c) => c.statement.startsWith('SELECT id FROM shift_payments'));
-    assert.deepEqual(lookup.params, ['s1', 'o1', 'card', 'sale']);
+    assert.deepEqual(lookup.params, ['s1', 'sale', 'o1', 'card', 'sale']);
     const insert = tracked.calls.find((c) => c.statement.startsWith('INSERT INTO shift_payments'));
     assert.deepEqual(insert.params, [response.body.id, 's1', 'o1', 'card', 80, 'sale']);
 });
@@ -315,7 +315,7 @@ test('addShiftPayment idempotency lookup defaults method to cash and type to sal
     const response = await runHandler(finance.addShiftPayment, { params: { id: 's1' }, body: { order_id: 'o1' } });
     assert.equal(response.body.idempotent_replay, true);
     const lookup = tracked.calls.find((c) => c.statement.startsWith('SELECT id FROM shift_payments'));
-    assert.deepEqual(lookup.params, ['s1', 'o1', 'cash', 'sale']);
+    assert.deepEqual(lookup.params, ['s1', 'sale', 'o1', 'cash', 'sale']);
 });
 
 test('createCashTransaction returns 404 when the register is missing', async (t) => {

@@ -265,6 +265,8 @@ export type InvoicePaymentLineInput = {
 
 export type InvoicePaymentRegisterInput = {
     payments: InvoicePaymentLineInput[];
+    // ADR-037: the register the cash enters when more than one is open.
+    cash_register_id?: string;
     notes?: string;
 };
 
@@ -384,6 +386,7 @@ export type BulkPaymentAllocation = {
 export type BulkPaymentInput = {
     clientId: string;
     allocations: BulkPaymentAllocation[];
+    cash_register_id?: string;
     notes?: string;
 };
 

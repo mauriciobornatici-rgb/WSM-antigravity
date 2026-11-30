@@ -50,6 +50,19 @@ const TREASURY_METHODS = new Set(['caja 2', 'caja2', 'treasury', 'efectivo caja 
 
 const normalize = (method) => String(method || '').trim().toLowerCase();
 
+// Cash that physically enters or leaves the POS drawer: only the explicit cash methods.
+// (receiptAccountFor falls back to the cash account for anything it does not know.)
+export function isDrawerCash(method) {
+    return CASH_METHODS.has(normalize(method));
+}
+
+// A way a customer can actually pay. "Cuenta corriente" is not one: it is the debt itself.
+export function isReceiptMethod(method) {
+    const m = normalize(method);
+    // 'check' only: a cheque needs its details, and only that spelling records them.
+    return m === 'check' || BANK_METHODS.has(m) || CARD_METHODS.has(m) || CASH_METHODS.has(m);
+}
+
 // Where a customer payment lands.
 export function receiptAccountFor(method) {
     const m = normalize(method);

@@ -21,7 +21,14 @@ test('finance payment helpers classify and validate payment lines', () => {
 test('invoice payment persistence traces cheque allocation and selects the matching ledger accounts', async (t) => {
     const calls = [];
     const journals = [];
-    const connection = { query: async (sql, params) => { calls.push({ sql: String(sql), params }); return [[]]; } };
+    // ADR-037: the cash payment needs an open shift; the mock answers the shift queries.
+    const connection = { query: async (sql, params) => {
+        const statement = String(sql);
+        calls.push({ sql: statement, params });
+        if (statement.includes("FROM cash_shifts WHERE status = 'open'")) return [[{ id: 'shift-1' }]];
+        if (statement.includes('FROM cash_shifts WHERE id = ?') && statement.includes('FOR UPDATE')) return [[{ id: 'shift-1' }]];
+        return [[]];
+    } };
     const originals = {
         check: financeService._resolveCustomerCheck,
         journal: accountingService.createJournalEntry,
@@ -49,6 +56,20 @@ test('invoice payment persistence traces cheque allocation and selects the match
     assert.equal(allocation.params[1], 'check-1');
     assert.equal(allocation.params[3], 'invoice-1');
     assert.deepEqual(journals.map((entry) => entry.lines[0].account_code), ['1.1.02.02', '1.1.02.01', '1.1.01.01']);
+
+    // Only the cash payment leaves a 'collection' line in the shift (not the cheque nor the transfer).
+    const shiftLines = calls.filter(({ sql }) => sql.includes('INSERT INTO shift_payments'));
+    assert.equal(shiftLines.length, 1);
+    assert.deepEqual([shiftLines[0].params[1], shiftLines[0].params[3], shiftLines[0].params[4]], ['shift-1', 5, 'collection']);
+
+    // With cashInShift the caller already recorded the cash: no second line.
+    calls.length = 0;
+    await financeService._registerInvoicePayments(connection, {
+        invoiceId: 'invoice-2', clientId: 'client-1', invoiceLabel: 'B-0001-00000002', userId: 'u-1',
+        payments: [{ method: 'cash', amount: 5 }],
+        cashInShift: true,
+    });
+    assert.equal(calls.filter(({ sql }) => sql.includes('INSERT INTO shift_payments')).length, 0);
 });
 
 test('_resolveCustomerCheck handles non-check, invalid, duplicate and new cheques', async () => {
@@ -77,7 +98,13 @@ test('_resolveCustomerCheck handles non-check, invalid, duplicate and new cheque
 
 test('internal invoice and order payment registration skips invalid rows and selects ledger accounts', async (t) => {
     const calls = [];
-    const connection = { query: async (sql, params) => { calls.push({ sql: String(sql), params }); return [[]]; } };
+    const connection = { query: async (sql, params) => {
+        const statement = String(sql);
+        calls.push({ sql: statement, params });
+        if (statement.includes('FROM cash_shifts WHERE cash_register_id = ?')) return [[{ id: 'shift-1' }]];
+        if (statement.includes('FROM cash_shifts WHERE id = ?') && statement.includes('FOR UPDATE')) return [[{ id: 'shift-1' }]];
+        return [[]];
+    } };
     const original = accountingService.createJournalEntry;
     const journals = [];
     accountingService.createJournalEntry = async (_connection, entry) => { journals.push(entry); };
@@ -87,9 +114,13 @@ test('internal invoice and order payment registration skips invalid rows and sel
         payments: [null, { amount: 0 }, { method: 'transfer', amount: 10 }]
     });
     await financeService._registerOrderReceivablePayments(connection, {
-        orderId: 'o', clientId: 'c', orderLabel: 'pedido', payments: [{ method: 'cash', amount: 5 }]
+        orderId: 'o', clientId: 'c', orderLabel: 'pedido', payments: [{ method: 'cash', amount: 5 }], cashRegisterId: 'reg-1'
     });
     assert.equal(journals.length, 2);
+    // The cash collection of the order goes to the shift of the indicated register; the transfer does not.
+    const shiftLines = calls.filter((call) => call.sql.includes('INSERT INTO shift_payments'));
+    assert.equal(shiftLines.length, 1);
+    assert.deepEqual([shiftLines[0].params[1], shiftLines[0].params[3], shiftLines[0].params[4]], ['shift-1', 5, 'collection']);
     assert.equal(journals[0].lines[0].account_code, '1.1.02.01');
     assert.equal(journals[1].lines[0].account_code, '1.1.01.01');
     assert.equal(calls.filter((call) => call.sql.includes('INSERT INTO transactions')).length, 2);
@@ -105,6 +136,8 @@ test('registerInvoicePayments rejects nonpositive invoices and supports partial 
             ? { id: 'i', total_amount: 0 }
             : { id: 'i', total_amount: 100, payment_method: 'cash', invoice_type: 'B', point_of_sale: 1, invoice_number: 2 }]];
         if (statement.includes('SUM(amount)')) return [[{ paid_amount: 10 }]];
+        if (statement.includes("FROM cash_shifts WHERE status = 'open'")) return [[{ id: 'shift-1' }]];
+        if (statement.includes('FROM cash_shifts WHERE id = ?') && statement.includes('FOR UPDATE')) return [[{ id: 'shift-1' }]];
         return [[]];
     });
     await assert.rejects(() => financeService.registerInvoicePayments('i', { payments: [{ amount: 1 }] }, 'u'), (e) => e.errorCode === 'INVALID_INVOICE_TOTAL');
@@ -119,6 +152,67 @@ test('registerInvoicePayments rejects nonpositive invoices and supports partial 
     const result = await financeService.registerInvoicePayments('i', { payments: [{ method: 'cash', amount: 5 }, { method: 'bank', amount: 5 }] }, 'u');
     assert.equal(result.payment_status, 'partial');
     assert.ok(calls.some((call) => call.params?.includes('multiple')));
+    // Only the cash part (5) leaves a 'collection' line in the shift; the bank part does not.
+    const shiftLines = calls.filter((call) => call.sql.includes('INSERT INTO shift_payments'));
+    assert.equal(shiftLines.length, 1);
+    assert.deepEqual([shiftLines[0].params[1], shiftLines[0].params[3], shiftLines[0].params[4]], ['shift-1', 5, 'collection']);
+});
+
+test('_registerInvoicePayments leaves ONE collection line in the shift for the summed cash', async (t) => {
+    const calls = [];
+    const connection = { query: async (sql, params) => {
+        const statement = String(sql);
+        calls.push({ sql: statement, params });
+        if (statement.includes("FROM cash_shifts WHERE status = 'open'")) return [[{ id: 'shift-1' }]];
+        if (statement.includes('FROM cash_shifts WHERE id = ?') && statement.includes('FOR UPDATE')) return [[{ id: 'shift-1' }]];
+        return [[]];
+    } };
+    const original = accountingService.createJournalEntry;
+    accountingService.createJournalEntry = async () => {};
+    t.after(() => { accountingService.createJournalEntry = original; });
+    const result = await financeService._registerInvoicePayments(connection, {
+        invoiceId: 'i', clientId: 'c', invoiceLabel: 'B-1', userId: 'u',
+        payments: [{ method: 'cash', amount: 5 }, { method: 'transfer', amount: 7 }, { method: 'cash', amount: 3 }],
+    });
+    assert.equal(result.cash, 8);
+    const shiftLines = calls.filter(({ sql }) => sql.includes('INSERT INTO shift_payments'));
+    assert.equal(shiftLines.length, 1);
+    assert.deepEqual([shiftLines[0].params[1], shiftLines[0].params[3], shiftLines[0].params[4]], ['shift-1', 8, 'collection']);
+});
+
+test('_registerInvoicePayments rejects credit_account as a payment method and inserts nothing', async () => {
+    const calls = [];
+    const connection = { query: async (sql, params) => {
+        calls.push({ sql: String(sql), params });
+        return [[]];
+    } };
+    await assert.rejects(
+        () => financeService._registerInvoicePayments(connection, {
+            invoiceId: 'i', clientId: 'c', invoiceLabel: 'B-1', userId: 'u',
+            payments: [{ method: 'credit_account', amount: 10 }],
+        }),
+        (e) => e.errorCode === 'INVALID_PAYMENT_METHOD'
+    );
+    assert.equal(calls.filter(({ sql }) => sql.includes('INSERT')).length, 0);
+});
+
+test('registerInvoicePayments refuses a cash payment when no register is open and writes nothing', async (t) => {
+    const calls = [];
+    const conn = mockPool(t, async (sql, params) => {
+        const statement = String(sql);
+        calls.push({ sql: statement, params });
+        if (statement.includes('SELECT * FROM invoices')) return [[{ id: 'i', total_amount: 100, payment_method: 'cash', invoice_type: 'B', point_of_sale: 1, invoice_number: 2 }]];
+        if (statement.includes('SUM(amount)')) return [[{ paid_amount: 0 }]];
+        return [[]];
+    });
+    let rolledBack = false;
+    conn.rollback = async () => { rolledBack = true; };
+    await assert.rejects(
+        () => financeService.registerInvoicePayments('i', { payments: [{ method: 'cash', amount: 5 }] }, 'u'),
+        (e) => e.statusCode === 409 && e.errorCode === 'no_open_cash_register'
+    );
+    assert.equal(rolledBack, true);
+    assert.equal(calls.filter((call) => call.sql.includes('INSERT INTO shift_payments')).length, 0);
 });
 
 test('bulk customer collection validates its contract and missing documents', async (t) => {

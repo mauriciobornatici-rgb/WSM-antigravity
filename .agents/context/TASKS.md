@@ -21,10 +21,10 @@ Objetivos del usuario: devoluciones trazadas (no hace falta seguir cada unidad v
   - Migraciones: 071 a 078 en QA y en las dos bases locales; 079 solo en QA.
   - Rama `feat/apertura-de-caja-y-pruebas`: tope de la diferencia de caja fijado al abrir cada turno (ADR-036, migración 079), apertura a ciegas con confirmación de la diferencia (AUD-021) y pruebas de cliente del control diario y del reintegro.
   - El usuario respondió AUD-021 (ADR-037). Hecho en esta rama: traspasos con Caja 2 declarados al abrir, tope acumulado por día, tope a egresos sueltos, motivo escrito, gerente con permiso de caja, caja nueva desde cero.
-  - **Falta de ADR-037: que todo cobro en efectivo pase por el turno** (Clientes, Cobranzas, factura con pagos, retiro de pedido). Hasta entonces, un cobro en efectivo fuera del POS aparece como sobrante en el arqueo.
+  - ADR-037, punto 2, hecho (AUD-022): todo cobro en efectivo entra a una caja abierta y queda en su turno; "Cuenta corriente" dejó de ser un medio de cobro (una venta a cuenta con factura se asentaba como efectivo cobrado). Evidencia: validate 0 (1133 + 137); coverage 95,89/90,44/93,24 (medida antes del último ajuste de bloqueos); integración 193/193 ×2; RBAC OK; E2E 6/6; simulación OK. Sin probar en el navegador (falta la 079 en las bases locales).
   - Probado en el navegador: reintegro por transferencia, pantalla "Control diario", abrir y cerrar caja con diferencia. Sin probar: la baja del envío extraviado, el reclamo al transportista y la apertura a ciegas con el tope.
-- Próxima acción: implementar los cobros en efectivo dentro del turno (ADR-037, punto 2); después 2.5 (Tiendanube en envíos) y 3.5 (cambio por otro producto).
-- Esperando al usuario: merge del PR #22; lo "sin decidir" de AUD-020 y AUD-021; hosting (1.1); transportistas (2.8); mover las credenciales de producción (0.3).
+- Próxima acción: 2.5 (Tiendanube en envíos) y 3.5 (cambio por otro producto). Antes, probar en el navegador los cobros en efectivo si el usuario autoriza la 079 en las bases locales.
+- Esperando al usuario: merge del PR #22; aplicar la 079 en las bases locales; lo "sin decidir" de AUD-020, AUD-021 y AUD-022; hosting (1.1); transportistas (2.8); mover las credenciales de producción (0.3).
 - Regla de trabajo: mirar el resultado de `gh pr checks` antes de mergear, nunca en el mismo comando.
 
 ## Objetivo

@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import pool from '../../config/db.js';
 import auditService from '../../services/audit.service.js';
 import accountingService from '../../services/accounting.service.js';
-import { recordDrawerOutflow } from '../../services/cashShift.service.js';
+import { lockDrawerShiftFirst, recordDrawerOutflow } from '../../services/cashShift.service.js';
 import { clientBalanceOn } from '../../services/client.service.js';
 import { businessError } from '../../utils/businessError.js';
 import { ACCOUNTS } from '../../utils/paymentAccounts.js';
@@ -43,8 +43,10 @@ class ReturnRefundService {
         try {
             await connection.beginTransaction();
 
-            // Lock order: return, client, refunds, shift. Every lock is taken before the first
-            // plain read, so the balance is read after any other refund of this customer committed.
+            // Lock order: shift (AUD-022, as every cash movement), return, client, refunds. Every lock
+            // is taken before the first plain read, so the balance is read after any other refund of
+            // this customer committed.
+            if (method === 'cash') await lockDrawerShiftFirst(connection, data.cash_register_id || null);
             const [returns] = await connection.query('SELECT * FROM client_returns WHERE id = ? AND deleted_at IS NULL FOR UPDATE', [returnId]);
             const returnRow = returns[0];
             if (!returnRow) throw businessError(404, { error: 'not_found', message: 'Devolución no encontrada.' });

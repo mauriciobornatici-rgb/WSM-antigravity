@@ -1,5 +1,36 @@
 # Evidencia de revisión — WSM SportsERP
 
+## AUD-022 — 2026-11-29 — ADR-037, punto 2 (cobros en efectivo dentro del turno): `planificador`, `guardian-integridad`, `revisor-ux`
+
+Rama `feat/apertura-de-caja-y-pruebas`. No se corrieron seguridad ni el auditor externo sobre este incremento.
+
+**Defecto previo encontrado y corregido:** una venta de mostrador a cuenta corriente con factura se asentaba como cobrada en efectivo. Debitaba Caja, dejaba la factura pagada y al cliente sin la deuda. Venía de antes. La app no está en producción: solo afectó datos de prueba.
+
+**Corregido de la primera versión del cambio**
+- Dos pagos en efectivo en un pedido: solo entraba el primero al turno. Ahora se suma el efectivo de la operación y se registra una vez.
+- Cuenta corriente y medios desconocidos contaban como efectivo.
+- Retiro de pedido sin detallar pagos: la factura asentaba los previstos y el turno no recibía nada.
+- Facturar un pedido con dos cajas abiertas: no se podía indicar la caja.
+- Interbloqueos nuevos (guardián, verificado leyendo): cobro o factura contra venta de mostrador, retiro, reintegro y cobranza de varias. Ahora todos toman el turno primero. La prueba con operaciones simultáneas pasa también sin el arreglo: no lo demuestra.
+- Una segunda parte en efectivo del mismo pedido en el mismo turno suma a su línea y devuelve esa línea. Los demás movimientos conservan su fila propia.
+- Pantallas (UX): estado mientras se consultan las cajas, aviso si no se pueden ver, motivo del botón bloqueado, nombre de la caja, textos y nombres accesibles.
+
+**Sin decidir (usuario)**
+1. Facturar un pedido con efectivo previsto registra ese efectivo en la caja en ese momento. En un envío el dinero entra después: ¿debe contarse recién al entregar?
+2. Retiro de un pedido ya facturado y con saldo: hoy se cobra en Cobranzas y se entrega sin pagos. El punto de venta solo ofrece pedidos sin facturar.
+3. Cola sin conexión vieja (venta guardada sin turno): con ninguna caja abierta o con más de una, la venta queda reintentando.
+4. Venta de mostrador facturada después con menos efectivo del que se cobró: el turno conserva lo cobrado y la contabilidad asienta lo facturado, sin aviso.
+
+**Pendiente técnico anotado**
+- Los cobros no tienen clave de idempotencia: un reintento por corte de red duplica el cobro (contabilidad y turno, coherentes entre sí). Solo lo frena el total de la factura. Ya existía.
+- Una venta de mostrador sin factura deja el efectivo en el turno sin asiento hasta que se factura. Ya existía.
+- `POST /cash-shifts/:id/payments` con tipo `sale` suma al turno sin asiento. Lo usa la cola sin conexión vieja, por eso no se cerró.
+- `createInvoice` controla por separado los pagos y los anticipos contra el total, nunca la suma. Ya existía.
+- `POST /collections` sigue sin esquema de validación.
+- Al retirar con turno, un medio que el pedido ya tiene registrado en algún turno se saltea entero.
+- Un interbloqueo de la base responde 500 fuera del punto de venta (que reintenta una vez).
+- La caja elegida queda seleccionada para el cobro siguiente.
+
 ## AUD-021 — 2026-11-29 — ADR-035 y ADR-036 (reglas de caja y reclamo al transportista): `guardian-integridad`
 
 Revisión de lo mergeado en el PR #21 (`af95a12..dfb2be7`) y de la rama `feat/apertura-de-caja-y-pruebas`. Solo integridad: no se corrieron seguridad, UX ni el auditor externo sobre este incremento.
@@ -13,7 +44,7 @@ Revisión de lo mergeado en el PR #21 (`af95a12..dfb2be7`) y de la rama `feat/ap
 
 **Decisiones del usuario (2026-11-29, ADR-037)**
 1. Efectivo que se mueve con la caja cerrada: se declara al abrir como traspaso con Caja 2. Implementado.
-2. Cobros en efectivo dentro del turno: aprobado. Ver el avance en `TASKS.md`.
+2. Cobros en efectivo dentro del turno: implementado (AUD-022).
 3. Tope esquivable con un egreso suelto y tope no acumulado: resuelto según buenas prácticas (acumulado por día, egresos sueltos con tope, motivo escrito).
 4. El gerente opera la caja y aprueba diferencias. Implementado.
 5. Fondo de una caja nueva: arranca en cero y el primer fondo viene de Caja 2. Implementado ("puede ser").

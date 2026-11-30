@@ -2,8 +2,8 @@ import pool from '../config/db.js';
 import crypto from 'crypto';
 import auditService from './audit.service.js';
 import accountingService from './accounting.service.js';
-import { ACCOUNTS, receiptAccountFor, disbursementAccountFor } from '../utils/paymentAccounts.js';
-import { recordDrawerOutflow } from './cashShift.service.js';
+import { ACCOUNTS, isDrawerCash, isReceiptMethod, receiptAccountFor, disbursementAccountFor } from '../utils/paymentAccounts.js';
+import { lockDrawerShiftFirst, recordDrawerCollection, recordDrawerOutflow } from './cashShift.service.js';
 import { businessError } from '../utils/businessError.js';
 import { claimIdempotentRequest, saveIdempotentResponse } from '../utils/idempotency.js';
 import { ensureTreasuryFunds, lockTreasury } from './treasury.service.js';
@@ -119,9 +119,38 @@ class FinanceService {
         return str || 'pending';
     }
 
-    async _registerInvoicePayments(connection, { invoiceId, clientId, invoiceLabel, payments, userId = null }) {
+    /**
+     * ADR-037: the cash of one collection enters the open shift, in one line. `cashInShift` says
+     * the caller records it there itself (the POS checkout and the pickup of an order do).
+     */
+    async _recordCashInShift(connection, { cash, cashInShift, cashRegisterId, orderId = null }) {
+        if (cashInShift || !(cash > 0)) return;
+        await recordDrawerCollection(connection, { registerId: cashRegisterId || null, amount: cash, orderId });
+    }
+
+    // A line with no method is collected as cash (the fallback of the normalizers).
+    _hasDrawerCash(payments) {
+        return Array.isArray(payments) && payments.some((payment) => !payment?.method || isDrawerCash(payment.method));
+    }
+
+    // "Cuenta corriente" (or a method nobody knows) is not money received: posting it as a
+    // collection debited Caja and left the invoice paid.
+    _assertReceiptMethod(method) {
+        if (isReceiptMethod(method)) return;
+        throw this._buildValidationError(
+            String(method || '').trim().toLowerCase() === 'credit_account'
+                ? 'La cuenta corriente no es un medio de cobro: elegí cómo pagó el cliente.'
+                : `Medio de cobro no reconocido: ${method}`,
+            'INVALID_PAYMENT_METHOD'
+        );
+    }
+
+    async _registerInvoicePayments(connection, { invoiceId, clientId, invoiceLabel, payments, userId = null, cashInShift = false, cashRegisterId = null, orderId = null }) {
+        let cash = 0;
         for (const payment of payments) {
             if (!payment || Number(payment.amount || 0) <= 0) continue;
+            this._assertReceiptMethod(payment.method);
+            if (isDrawerCash(payment.method)) cash = this._roundMoney(cash + Number(payment.amount));
             const checkId = await this._resolveCustomerCheck(connection, { clientId, payment, userId });
             const transactionId = crypto.randomUUID();
             await connection.query(
@@ -161,14 +190,19 @@ class FinanceService {
                 ]
             });
         }
+        await this._recordCashInShift(connection, { cash, cashInShift, cashRegisterId, orderId });
+        return { cash };
     }
 
-    async _registerOrderReceivablePayments(connection, { orderId, clientId, orderLabel, payments, userId = null }) {
+    async _registerOrderReceivablePayments(connection, { orderId, clientId, orderLabel, payments, userId = null, cashRegisterId = null }) {
+        let cash = 0;
         for (const payment of payments) {
             if (!payment || Number(payment.amount || 0) <= 0) continue;
+            this._assertReceiptMethod(payment.method);
             const checkId = await this._resolveCustomerCheck(connection, { clientId, payment, userId });
             const transactionId = crypto.randomUUID();
             const amount = this._roundMoney(payment.amount);
+            if (isDrawerCash(payment.method)) cash = this._roundMoney(cash + amount);
             await connection.query(
                 `INSERT INTO transactions (id, type, amount, description, payment_method, check_id, reference_id, client_id, date)
                  VALUES (?, 'sale', ?, ?, ?, ?, ?, ?, NOW())`,
@@ -196,12 +230,16 @@ class FinanceService {
                 ]
             });
         }
+        // A collection of a sale on account: not the sale's own payment, so no order on the line.
+        await this._recordCashInShift(connection, { cash, cashInShift: false, cashRegisterId });
+        return { cash };
     }
 
     async registerInvoicePayments(invoiceId, payload, userId) {
         const connection = await pool.getConnection();
         try {
             await connection.beginTransaction();
+            if (this._hasDrawerCash(payload?.payments)) await lockDrawerShiftFirst(connection, payload?.cash_register_id || null);
 
             const [invoices] = await connection.query(
                 'SELECT * FROM invoices WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
@@ -251,7 +289,8 @@ class FinanceService {
                 clientId: invoice.client_id || null,
                 invoiceLabel,
                 payments: normalizedPayments,
-                userId
+                userId,
+                cashRegisterId: payload?.cash_register_id || null
             });
 
             const paymentStatus = this._resolvePaymentStatus(totalAmount, paidAfter);
@@ -337,6 +376,9 @@ class FinanceService {
         const connection = await pool.getConnection();
         try {
             await connection.beginTransaction();
+            if (allocations.some((alloc) => this._hasDrawerCash(alloc?.payments))) {
+                await lockDrawerShiftFirst(connection, payload.cash_register_id || null);
+            }
 
             let totalPaid = 0;
             const results = [];
@@ -389,7 +431,8 @@ class FinanceService {
                         clientId,
                         orderLabel: `pedido ${String(documentId).slice(0, 8)}`,
                         payments: normalizedPayments,
-                        userId
+                        userId,
+                        cashRegisterId: payload.cash_register_id || null
                     });
                     const paymentStatus = this._resolvePaymentStatus(totalAmount, paidAfter);
                     await connection.query('UPDATE orders SET payment_status = ? WHERE id = ?', [paymentStatus, documentId]);
@@ -444,7 +487,8 @@ class FinanceService {
                     clientId: invoice.client_id || null,
                     invoiceLabel,
                     payments: normalizedPayments,
-                    userId
+                    userId,
+                    cashRegisterId: payload.cash_register_id || null
                 });
 
                 const paymentStatus = this._resolvePaymentStatus(totalAmount, paidAfter);

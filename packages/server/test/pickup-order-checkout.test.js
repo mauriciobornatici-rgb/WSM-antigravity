@@ -151,6 +151,11 @@ function createMockConnection(options = {}) {
                 return [{ affectedRows: 1 }];
             }
 
+            // ADR-037: payments planned with the order, used for the shift when none come in the payload.
+            if (normalizedSql.startsWith('SELECT payment_method AS method, amount FROM order_payments WHERE order_id = ?')) {
+                return [(options.plannedPayments || []).map((payment) => ({ ...payment }))];
+            }
+
             if (normalizedSql.startsWith('INSERT INTO shift_payments')) {
                 state.shiftPayments.push({
                     id: params[0],
@@ -226,7 +231,18 @@ function createUseCase(mockConn, poolOptions = {}, dependencies = {}) {
         pool,
         auditService: dependencies.auditService || { log: async () => {} },
         salesService: dependencies.salesService || { createInvoice: async () => ({ id: 'inv-default' }) },
-        calculateShiftExpectedBalance: dependencies.calculateShiftExpectedBalance || (async () => ({ expected_balance: 0 }))
+        // ADR-037: the shift lines are written by the shared service; here a stand-in that keeps them in the state.
+        recordShiftSalePayments: dependencies.recordShiftSalePayments || (async (_connection, { shiftId, orderId, payments }) => {
+            const inserted = payments.map((payment, index) => ({
+                id: `sp-${mockConn.state.shiftPayments.length + index + 1}`,
+                shift_id: shiftId,
+                order_id: orderId,
+                payment_method: payment.method,
+                amount: payment.amount
+            }));
+            mockConn.state.shiftPayments.push(...inserted);
+            return { inserted, expected_balance: 0 };
+        })
     });
     return { useCase, pool };
 }
@@ -418,8 +434,7 @@ function paidInvoiceDependencies(mockConn, invoiceData, stateInvoice = invoiceDa
                 return invoiceData;
             }
         },
-        auditService: { log: async () => {} },
-        calculateShiftExpectedBalance: async () => ({ expected_balance: 35000 })
+        auditService: { log: async () => {} }
     };
 }
 
@@ -635,4 +650,55 @@ test('rejects a second checkout after the first one finalized the order', async 
 
     const writesAfterRetry = mockConn.executedQueries.filter(({ sql }) => /^\s*(INSERT|UPDATE|DELETE)\b/i.test(sql)).length;
     assert.equal(writesAfterRetry, writesAfterFirstCheckout);
+});
+
+test('rejects payments for an order that is already invoiced (409) and rolls back', async () => {
+    const mockConn = createMockConnection({
+        orders: [{ id: 'order-invoiced', status: 'packed', shipping_method: 'pickup', invoice_id: 'invoice-old' }],
+        shifts: [{ id: 'shift-open', status: 'open' }]
+    });
+    let recorded = 0;
+    const { useCase } = createUseCase(mockConn, {}, {
+        recordShiftSalePayments: async () => { recorded += 1; return { inserted: [], expected_balance: 0 }; }
+    });
+
+    await assert.rejects(
+        () => useCase.execute('order-invoiced', { shift_id: 'shift-open', payments: [{ method: 'cash', amount: 100 }] }, 'cashier-1'),
+        (error) => {
+            assert.equal(error.statusCode, 409);
+            assert.equal(error.errorCode, 'ORDER_ALREADY_INVOICED');
+            return true;
+        }
+    );
+
+    assert.equal(recorded, 0);
+    assertRolledBackAndReleased(mockConn);
+});
+
+test('without payments in the payload the shift gets the ones planned with the order', async () => {
+    const invoiceData = { id: 'invoice-planned', payment_status: 'paid', items: [] };
+    const mockConn = createMockConnection({
+        orders: [{ id: 'order-planned', status: 'packed', shipping_method: 'pickup' }],
+        shifts: [{ id: 'shift-open', status: 'open' }],
+        invoices: [{ id: invoiceData.id }],
+        plannedPayments: [{ method: 'cash', amount: '600.00' }, { method: 'transfer', amount: 400 }]
+    });
+    const calls = [];
+    const dependencies = {
+        ...paidInvoiceDependencies(mockConn, invoiceData, null),
+        recordShiftSalePayments: async (_connection, args) => {
+            calls.push(args);
+            return { inserted: [], expected_balance: 0 };
+        }
+    };
+    const { useCase } = createUseCase(mockConn, {}, dependencies);
+
+    await useCase.execute('order-planned', { shift_id: 'shift-open' }, 'cashier-1');
+
+    assert.equal(mockConn.isCommitted(), true);
+    assert.deepEqual(calls, [{
+        shiftId: 'shift-open',
+        orderId: 'order-planned',
+        payments: [{ method: 'cash', amount: 600 }, { method: 'transfer', amount: 400 }]
+    }]);
 });

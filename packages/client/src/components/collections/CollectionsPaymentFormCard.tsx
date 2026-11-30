@@ -9,6 +9,8 @@ import { ArgentinaDateInput } from "@/components/common/ArgentinaDateInput";
 import { formatMoney } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
 import { PAYMENT_METHOD_OPTIONS, type PaymentLine } from "./types";
+import { CashRegisterChoice } from "@/components/cash/CashRegisterChoice";
+import type { CashRegisterChoiceState } from "@/components/cash/useCashRegisterChoice";
 
 interface CollectionsPaymentFormCardProps {
     isActive: boolean;
@@ -24,6 +26,7 @@ interface CollectionsPaymentFormCardProps {
     isSubmitDisabled: boolean;
     isRegistering: boolean;
     onSubmit: () => void;
+    cashChoice: CashRegisterChoiceState;
 }
 
 export function CollectionsPaymentFormCard({
@@ -40,6 +43,7 @@ export function CollectionsPaymentFormCard({
     isSubmitDisabled,
     isRegistering,
     onSubmit,
+    cashChoice,
 }: CollectionsPaymentFormCardProps) {
     return (
         <Card className={cn("transition-opacity", !isActive ? "opacity-50 pointer-events-none" : "opacity-100")}>
@@ -145,6 +149,7 @@ export function CollectionsPaymentFormCard({
                         <Plus className="mr-1 h-4 w-4" />
                         Agregar línea
                     </Button>
+                    <CashRegisterChoice choice={cashChoice} id="collections-register" />
                 </div>
 
                 <div className="space-y-2">

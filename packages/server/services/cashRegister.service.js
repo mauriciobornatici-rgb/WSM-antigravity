@@ -426,9 +426,10 @@ class CashRegisterService {
                 const [existingPayments] = await connection.query(
                     `SELECT id
                  FROM shift_payments
-                 WHERE shift_id = ? AND order_id = ? AND payment_method = ? AND type = ?
+                 WHERE (shift_id = ? OR ? = 'sale') AND order_id = ? AND payment_method = ? AND type = ?
                  LIMIT 1`,
-                    [shiftId, orderId, resolvedMethod, resolvedType]
+                    // A sale's line may already be in another shift (the invoice put its cash there).
+                    [shiftId, resolvedType, orderId, resolvedMethod, resolvedType]
                 );
                 if (existingPayments.length > 0) {
                     const summary = await calculateShiftExpectedBalance(connection, shiftId);

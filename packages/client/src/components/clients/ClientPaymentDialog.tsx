@@ -12,20 +12,21 @@ import { cn } from "@/lib/utils";
 import { showErrorToast } from "@/lib/errorHandling";
 import { createClientUuid } from "@/lib/clientUuid";
 import type { InvoiceSummary } from "./ClientDocumentsCards";
+import { CashRegisterChoice } from "@/components/cash/CashRegisterChoice";
+import { useCashRegisterChoice } from "@/components/cash/useCashRegisterChoice";
 
 type PaymentLine = {
     id: string;
-    method: "cash" | "transfer" | "credit_account" | "card" | "debit_card" | "credit_card" | "qr";
+    method: "cash" | "transfer" | "card" | "debit_card" | "credit_card" | "qr";
     amount: string;
 };
 
 const PAYMENT_METHOD_OPTIONS: Array<{ value: PaymentLine["method"]; label: string }> = [
     { value: "cash", label: "Efectivo" },
-    { value: "debit_card", label: "Tarjeta debito" },
-    { value: "credit_card", label: "Tarjeta credito" },
+    { value: "debit_card", label: "Tarjeta débito" },
+    { value: "credit_card", label: "Tarjeta crédito" },
     { value: "transfer", label: "Transferencia" },
     { value: "qr", label: "QR" },
-    { value: "credit_account", label: "Cuenta corriente" },
     { value: "card", label: "Tarjeta" },
 ];
 
@@ -103,6 +104,10 @@ export function ClientPaymentDialog({
         [paymentLines]
     );
 
+    const cashChoice = useCashRegisterChoice(
+        open && paymentLines.some((line) => line.method === "cash" && Number(line.amount || 0) > 0)
+    );
+
     function handleClose() {
         onOpenChange(false);
         setSelectedInvoiceId("");
@@ -117,16 +122,16 @@ export function ClientPaymentDialog({
 
     async function submitPaymentRegistration() {
         if (!selectedInvoice) {
-            toast.error("Selecciona una factura para registrar el cobro.");
+            toast.error("Seleccioná una factura para registrar el cobro.");
             return;
         }
         if (selectedInvoicePending <= 0) {
-            toast.info("La factura seleccionada ya esta saldada.");
+            toast.info("La factura seleccionada ya está saldada.");
             return;
         }
 
         if (paymentLines.some((line) => Number(line.amount || 0) <= 0)) {
-            toast.error("Existen lineas de pago con monto 0 o vacio.");
+            toast.error("Hay líneas de pago con monto 0 o vacío.");
             return;
         }
 
@@ -146,10 +151,11 @@ export function ClientPaymentDialog({
             setRegisteringPayment(true);
             await api.registerInvoicePayment(selectedInvoice.id, {
                 payments: sanitized,
+                ...(cashChoice.cashRegisterId ? { cash_register_id: cashChoice.cashRegisterId } : {}),
                 ...(paymentNotes.trim() ? { notes: paymentNotes.trim() } : {}),
             });
             toast.success("Cobro registrado", {
-                description: `Se aplicaron $${totalToRegister.toLocaleString("es-AR")} a la factura.`,
+                description: `Se aplicaron ${formatMoney(totalToRegister)} a la factura.`,
             });
             handleClose();
             await onSuccess();
@@ -166,7 +172,7 @@ export function ClientPaymentDialog({
                 <DialogHeader>
                     <DialogTitle>Registrar cobro de factura</DialogTitle>
                     <DialogDescription>
-                        Registra pagos parciales o mixtos para impactar cuenta corriente y estado de pago.
+                        Registrá pagos parciales o con varios medios. Bajan la deuda del cliente y actualizan el estado de la factura.
                     </DialogDescription>
                 </DialogHeader>
 
@@ -185,7 +191,7 @@ export function ClientPaymentDialog({
                             }}
                         >
                             <SelectTrigger id="invoice-select">
-                                <SelectValue placeholder="Selecciona una factura pendiente" />
+                                <SelectValue placeholder="Seleccioná una factura pendiente" />
                             </SelectTrigger>
                             <SelectContent>
                                 {openInvoices.map((invoice) => {
@@ -223,7 +229,7 @@ export function ClientPaymentDialog({
 
                     <div className="space-y-3">
                         <div className="flex items-center justify-between">
-                            <Label>Lineas de pago</Label>
+                            <Label>Líneas de pago</Label>
                             <Button
                                 type="button"
                                 size="sm"
@@ -231,17 +237,17 @@ export function ClientPaymentDialog({
                                 onClick={() => setPaymentLines((prev) => [...prev, createPaymentLine()])}
                             >
                                 <Plus className="mr-1 h-4 w-4" />
-                                Agregar linea
+                                Agregar línea
                             </Button>
                         </div>
                         <div className="space-y-2">
-                            {paymentLines.map((line) => (
+                            {paymentLines.map((line, index) => (
                                 <div key={line.id} className="grid gap-2 sm:grid-cols-[1fr_180px_auto]">
                                     <Select
                                         value={line.method}
                                         onValueChange={(value) => updatePaymentLine(line.id, { method: value as PaymentLine["method"] })}
                                     >
-                                        <SelectTrigger>
+                                        <SelectTrigger aria-label={`Medio de pago de la línea ${index + 1}`}>
                                             <SelectValue />
                                         </SelectTrigger>
                                         <SelectContent>
@@ -259,6 +265,8 @@ export function ClientPaymentDialog({
                                         value={line.amount}
                                         onChange={(event) => updatePaymentLine(line.id, { amount: event.target.value })}
                                         placeholder="Monto"
+                                        inputMode="decimal"
+                                        aria-label={`Monto de la línea ${index + 1}`}
                                     />
                                     <Button
                                         type="button"
@@ -275,6 +283,7 @@ export function ClientPaymentDialog({
                                 </div>
                             ))}
                         </div>
+                        <CashRegisterChoice choice={cashChoice} id="client-payment-register" />
                     </div>
 
                     <div className="space-y-2">
@@ -319,6 +328,7 @@ export function ClientPaymentDialog({
                             openInvoices.length === 0 || 
                             paymentLines.some(line => Number(line.amount || 0) <= 0) || 
                             paymentLinesTotal <= 0 || 
+                            cashChoice.blocked ||
                             paymentLinesTotal - selectedInvoicePending > 0.01
                         }
                     >

@@ -117,6 +117,8 @@ export const orderInvoiceSchema = z.object({
       amount: z.coerce.number().positive(),
     })
   ).min(1).optional(),
+  // ADR-037: the register the cash enters when more than one is open.
+  cash_register_id: optionalUuidSchema,
   notes: z.string().nullable().optional(),
 });
 
@@ -417,6 +419,8 @@ export const manualInvoiceItemSchema = z.object({
 
 export const manualInvoiceSchema = z.object({
   client_id: optionalUuidSchema,
+  // ADR-037: the register the cash enters when more than one is open.
+  cash_register_id: optionalUuidSchema,
   customer_name: z.string().nullable().optional(),
   invoice_type: z.enum(['A', 'B', 'C', 'TK']).optional(),
   point_of_sale: z.coerce.number().int().min(1).optional(),
